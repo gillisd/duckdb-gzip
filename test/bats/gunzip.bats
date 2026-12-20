@@ -91,3 +91,29 @@ setup() { load helpers; }
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
 }
+
+@test "gunzip rejects a corrupt member after a valid one" {
+	run sql "SELECT gunzip(gzip('ok') || unhex(left(hex(gzip('second')), 30)));"
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"gunzip: truncated gzip data"* ]]
+	run sql "WITH h AS (SELECT hex(gzip('second')) AS x)
+	         SELECT gunzip(gzip('ok') || unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM h;"
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"gunzip: invalid gzip data"* ]]
+}
+
+@test "gunzip round-trips many vectors with NULLs and constants" {
+	run sql "SELECT count(*) FILTER (v IS NULL), bool_and(v IS NULL OR decode(gunzip(gzip(v))) = v),
+	                bool_and(decode(gunzip(gzip('constant'))) = 'constant')
+	         FROM (SELECT CASE WHEN i % 7 = 0 THEN NULL ELSE repeat(i::VARCHAR, i % 50) END AS v FROM range(10000) t(i));"
+	[ "$status" -eq 0 ]
+	[ "$output" = "1429,true,true" ]
+}
+
+# bats test_tags=slow
+@test "gunzip rejects an over-limit row without materialising it" {
+	head -c 4294967296 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/bomb.gz"
+	run bash -c "ulimit -v 3000000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SELECT octet_length(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/bomb.gz');\""
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
+}

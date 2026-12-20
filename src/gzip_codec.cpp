@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <new>
 
 namespace duckdb {
@@ -17,8 +18,8 @@ namespace {
 constexpr int GZIP_WINDOW_BITS = MAX_WBITS + 16;
 //! zlib's default deflate memory level
 constexpr int DEFAULT_MEM_LEVEL = 8;
-//! The smallest output buffer Decompress starts from
-constexpr std::size_t MIN_INFLATE_BUFFER = std::size_t {64} * 1024;
+//! The size of the scratch buffer DecompressedSize inflates into, and of Compress's first output buffer
+constexpr std::size_t BUFFER_SIZE = std::size_t {64} * 1024;
 
 //! zlib's explanation of a failed call
 std::string ZlibMessage(const z_stream &stream, int status) {
@@ -30,6 +31,15 @@ std::string ZlibMessage(const z_stream &stream, int status) {
 		throw std::bad_alloc();
 	}
 	throw std::runtime_error("zlib: " + ZlibMessage(stream, status));
+}
+
+[[noreturn]] void ThrowSizeLimitExceeded(const char *what, std::size_t max_output_size) {
+	throw GzipError(std::string(what) + " size exceeds the " + std::to_string(max_output_size) + "-byte limit");
+}
+
+//! The largest part of `remaining` bytes that one zlib call can take: its counters are 32-bit
+uInt Window(std::size_t remaining) {
+	return static_cast<uInt>(std::min<std::size_t>(remaining, std::numeric_limits<uInt>::max()));
 }
 
 //! Owns a deflate stream for the duration of one compression
@@ -82,79 +92,109 @@ std::string_view UnreadInput(const z_stream &stream) {
 	return {reinterpret_cast<const char *>(stream.next_in), stream.avail_in};
 }
 
-} // namespace
+//! Where the next inflate output goes, and how much room is there
+struct OutputWindow {
+	char *data;
+	std::size_t size;
+};
 
-std::string Compress(std::string_view input) {
-	Deflater deflater;
-	auto &stream = deflater.stream;
-
-	std::string output(deflateBound(&stream, static_cast<uLong>(input.size())), '\0');
-	stream.next_in = reinterpret_cast<const Bytef *>(input.data());
-	stream.avail_in = static_cast<uInt>(input.size());
-	stream.next_out = reinterpret_cast<Bytef *>(output.data());
-	stream.avail_out = static_cast<uInt>(output.size());
-
-	// deflateBound leaves room for the whole stream, so one call finishes it
-	auto status = deflate(&stream, Z_FINISH);
-	if (status != Z_STREAM_END) {
-		ThrowZlibError(stream, status);
-	}
-	output.resize(stream.total_out);
-	return output;
-}
-
-std::string Decompress(std::string_view input, std::size_t max_output_size) {
+//! Inflates every gzip member of `input` in turn and returns how many bytes they produce. Before each zlib call,
+//! `next_output(produced)` returns where the next output goes and how much room is there.
+template <class NEXT_OUTPUT>
+std::size_t InflateMembers(std::string_view input, std::size_t max_output_size, NEXT_OUTPUT &&next_output) {
 	if (!StartsWithGzipMagic(input)) {
-		throw GzipDataError("invalid gzip data (not a gzip stream)");
+		throw GzipError("invalid gzip data (not a gzip stream)");
 	}
 	Inflater inflater;
 	auto &stream = inflater.stream;
 	stream.next_in = reinterpret_cast<const Bytef *>(input.data());
-	stream.avail_in = static_cast<uInt>(input.size());
 
-	std::string output;
+	std::size_t consumed = 0;
 	std::size_t produced = 0;
 	while (true) {
-		if (produced == output.size()) {
-			// one byte past the limit is enough to tell that the limit was crossed
-			auto capacity = std::max(output.size() * 2, std::max(input.size() * 4, MIN_INFLATE_BUFFER));
-			output.resize(std::min(capacity, max_output_size + 1));
-		}
-		auto window = std::min<std::size_t>(output.size() - produced, std::numeric_limits<uInt>::max());
-		stream.next_out = reinterpret_cast<Bytef *>(output.data() + produced);
-		stream.avail_out = static_cast<uInt>(window);
+		const auto [output, room] = next_output(produced);
+		const auto in_window = Window(input.size() - consumed);
+		const auto out_window = Window(room);
+		stream.avail_in = in_window;
+		stream.next_out = reinterpret_cast<Bytef *>(output);
+		stream.avail_out = out_window;
 
 		auto status = inflate(&stream, Z_NO_FLUSH);
-		produced += window - stream.avail_out;
-		if (produced > max_output_size) {
-			throw GzipDataError("decompressed size exceeds the " + std::to_string(max_output_size) + "-byte limit");
+		consumed += in_window - stream.avail_in;
+		produced += out_window - stream.avail_out;
+		if (produced > max_output_size || (status == Z_BUF_ERROR && out_window == 0)) {
+			ThrowSizeLimitExceeded("decompressed", max_output_size);
 		}
 
 		switch (status) {
 		case Z_OK:
 			break;
 		case Z_STREAM_END:
-			if (stream.avail_in == 0) {
-				output.resize(produced);
-				return output;
+			if (consumed == input.size()) {
+				return produced;
 			}
 			if (!StartsWithGzipMagic(UnreadInput(stream))) {
-				throw GzipDataError("trailing data after gzip stream");
+				throw GzipError("trailing data after gzip stream");
 			}
 			inflateReset(&stream);
 			break;
 		case Z_BUF_ERROR:
-			// no progress was possible: with input left, the output buffer is full and grows on the next pass
-			if (stream.avail_in == 0) {
-				throw GzipDataError("truncated gzip data");
-			}
-			break;
+			// no progress was possible, so the input ran out before the member did
+			throw GzipError("truncated gzip data");
 		case Z_MEM_ERROR:
 			throw std::bad_alloc();
 		default:
-			throw GzipDataError("invalid gzip data (" + ZlibMessage(stream, status) + ")");
+			throw GzipError("invalid gzip data (" + ZlibMessage(stream, status) + ")");
 		}
 	}
+}
+
+} // namespace
+
+std::string Compress(std::string_view input, std::size_t max_output_size) {
+	Deflater deflater;
+	auto &stream = deflater.stream;
+	stream.next_in = reinterpret_cast<const Bytef *>(input.data());
+
+	std::string output;
+	std::size_t consumed = 0;
+	std::size_t produced = 0;
+	int status;
+	do {
+		if (produced == output.size()) {
+			output.resize(std::max(output.size() * 2, BUFFER_SIZE));
+		}
+		const auto in_window = Window(input.size() - consumed);
+		const auto out_window = Window(output.size() - produced);
+		stream.avail_in = in_window;
+		stream.next_out = reinterpret_cast<Bytef *>(output.data() + produced);
+		stream.avail_out = out_window;
+
+		const bool last_input = consumed + in_window == input.size();
+		status = deflate(&stream, last_input ? Z_FINISH : Z_NO_FLUSH);
+		if (status != Z_OK && status != Z_STREAM_END) {
+			ThrowZlibError(stream, status);
+		}
+		consumed += in_window - stream.avail_in;
+		produced += out_window - stream.avail_out;
+		if (produced > max_output_size) {
+			ThrowSizeLimitExceeded("compressed", max_output_size);
+		}
+	} while (status != Z_STREAM_END);
+
+	output.resize(produced);
+	return output;
+}
+
+std::size_t DecompressedSize(std::string_view input, std::size_t max_output_size) {
+	auto scratch = std::make_unique<char[]>(BUFFER_SIZE);
+	return InflateMembers(input, max_output_size,
+	                      [&](std::size_t) { return OutputWindow {scratch.get(), BUFFER_SIZE}; });
+}
+
+void DecompressInto(std::string_view input, char *output, std::size_t output_size) {
+	InflateMembers(input, output_size,
+	               [&](std::size_t produced) { return OutputWindow {output + produced, output_size - produced}; });
 }
 
 } // namespace gzip

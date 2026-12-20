@@ -61,3 +61,10 @@ system_gunzip() {
 	[ "$status" -eq 0 ]
 	[ "$output" = "true" ]
 }
+
+# bats test_tags=slow
+@test "gzip compresses a value of the maximum BLOB size" {
+	truncate -s 4294967295 "$BATS_TEST_TMPDIR/max.bin"
+	system_gunzip "SELECT hex(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/max.bin');" | wc -c > "$BATS_TEST_TMPDIR/size"
+	[ "$(tr -d ' ' < "$BATS_TEST_TMPDIR/size")" = "4294967295" ]
+}

@@ -12,12 +12,12 @@ namespace gzip {
 namespace {
 
 //! The longest value a BLOB holds: its length is stored in 32 bits
-constexpr std::size_t MAX_BLOB_SIZE = std::numeric_limits<uint32_t>::max();
+constexpr cxx::idx_t MAX_BLOB_SIZE = std::numeric_limits<uint32_t>::max();
 
-//! Maps every row's bytes through `transform` into the result. NULL in, NULL out.
-//! VARCHAR rows are read as their raw UTF-8 bytes.
-template <class TRANSFORM>
-void ExecuteBytes(cxx::ScalarFunction::ExecInput &input, TRANSFORM &&transform) {
+//! Runs `write(row, bytes)` for every non-NULL row and marks NULL rows NULL in the result.
+//! VARCHAR rows are read as their raw UTF-8 bytes. Codec errors fail the query, prefixed with the function's name.
+template <class WRITE>
+void ForEachRow(cxx::ScalarFunction::ExecInput &input, const char *function_name, WRITE &&write) {
 	const auto data = input.GetArg(0).GetView();
 	auto result = input.GetResult();
 	auto validity = result.GetValidityMutable();
@@ -26,21 +26,32 @@ void ExecuteBytes(cxx::ScalarFunction::ExecInput &input, TRANSFORM &&transform) 
 			validity.SetInvalid(row);
 			continue;
 		}
-		result.AssignString(row, transform(data.Data<cxx::blob_t>()[data.SelAt(row)].view()));
+		try {
+			write(result, row, data.Data<cxx::blob_t>()[data.SelAt(row)].view());
+		} catch (const GzipError &error) {
+			throw cxx::InvalidInputException(std::string(function_name) + ": " + error.what());
+		}
 	}
 }
 
 void GzipExec(cxx::ScalarFunction::ExecInput &input) {
-	ExecuteBytes(input, Compress);
+	ForEachRow(input, "gzip", [](cxx::Vector &result, cxx::idx_t row, std::string_view bytes) {
+		result.AssignString(row, Compress(bytes, MAX_BLOB_SIZE));
+	});
 }
 
+//! Decompresses in two passes: the first validates and sizes the output with a fixed buffer, so the second writes
+//! straight into exactly that much of the result's heap, and oversized output is never held.
 void GunzipExec(cxx::ScalarFunction::ExecInput &input) {
-	ExecuteBytes(input, [](std::string_view bytes) {
-		try {
-			return Decompress(bytes, MAX_BLOB_SIZE);
-		} catch (const GzipDataError &error) {
-			throw cxx::InvalidInputException(std::string("gunzip: ") + error.what());
+	ForEachRow(input, "gunzip", [](cxx::Vector &result, cxx::idx_t row, std::string_view bytes) {
+		const auto size = DecompressedSize(bytes, MAX_BLOB_SIZE);
+		if (size == 0) {
+			result.AssignString(row, {});
+			return;
 		}
+		auto *target = reinterpret_cast<char *>(result.GetHeap().Allocate(size));
+		DecompressInto(bytes, target, size);
+		result.SetString(row, cxx::varchar_t(target, static_cast<uint32_t>(size)));
 	});
 }
 

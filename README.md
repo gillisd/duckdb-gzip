@@ -3,6 +3,11 @@
 `gzip(x)` compresses a `VARCHAR` or `BLOB` into a gzip stream. `gunzip(x)` turns it back into a `BLOB`.
 
 ```sql
+INSTALL gzip FROM community;
+LOAD gzip;
+```
+
+```sql
 SELECT gzip('hello world') AS compressed;
 ```
 ```
@@ -60,7 +65,7 @@ SELECT filename, decode(gunzip(content)) AS text FROM read_blob('notes.txt.gz');
 The output is a standard gzip stream that any gzip tool can read:
 
 ```shell
-$ duckdb -noheader -list -c "SELECT hex(gzip('hello from duckdb'))" | xxd -r -p | gzip -d
+$ duckdb -noheader -list -c "LOAD gzip; SELECT hex(gzip('hello from duckdb'))" | xxd -r -p | gzip -d
 hello from duckdb
 ```
 
@@ -84,7 +89,7 @@ export VCPKG_TOOLCHAIN_PATH=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake GEN=
 make release
 ```
 
-This builds `build/release/duckdb`, a DuckDB shell with the extension built in, and `build/release/extension/gzip/gzip.duckdb_extension`. Load the extension into DuckDB v2.0.1 started with `-unsigned`:
+This builds `build/release/duckdb`, a DuckDB shell with the extension built in, and `build/release/extension/gzip/gzip.duckdb_extension`. To load your build into a DuckDB shell of the same version, start it with `-unsigned`:
 
 ```sql
 LOAD 'build/release/extension/gzip/gzip.duckdb_extension';

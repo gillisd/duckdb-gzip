@@ -1,3 +1,5 @@
+bats_require_minimum_version 1.14.0
+
 REPO_ROOT="$(cd "$(dirname "$BATS_TEST_FILENAME")/../.." && pwd)"
 DUCKDB="${DUCKDB:-$REPO_ROOT/build/release/duckdb}"
 FIXTURE="$REPO_ROOT/test/fixtures/fixture.sql"

@@ -1,0 +1,63 @@
+setup() { load helpers; }
+
+# Writes the BLOB a single-value query returns, decompressed by the system gzip; fails if the query does.
+system_gunzip() {
+	local hex
+	hex="$(sql "$1")" || return
+	xxd -r -p <<<"$hex" | gzip -dc
+}
+
+@test "gzip returns BLOB for VARCHAR and BLOB input" {
+	run sql "SELECT typeof(gzip('a')), typeof(gzip('a'::BLOB));"
+	[ "$status" -eq 0 ]
+	[ "$output" = "BLOB,BLOB" ]
+}
+
+@test "gzip output has gzip magic and deflate method" {
+	run sql "SELECT DISTINCT hex(gzip(txt))[1:6] FROM fixture WHERE txt IS NOT NULL;"
+	[ "$status" -eq 0 ]
+	[ "$output" = "1F8B08" ]
+}
+
+@test "gzip of text decompresses with system gzip" {
+	run -0 system_gunzip "SELECT hex(gzip(txt)) FROM fixture WHERE id = 1;"
+	[ "$output" = "hello world" ]
+}
+
+@test "gzip of multibyte UTF-8 decompresses with system gzip" {
+	run -0 system_gunzip "SELECT hex(gzip(txt)) FROM fixture WHERE id = 4;"
+	[ "$output" = "héllo wörld ✓ 日本語" ]
+}
+
+@test "gzip of VARCHAR compresses raw bytes, not BLOB escapes" {
+	run -0 system_gunzip "SELECT hex(gzip(txt)) FROM fixture WHERE id = 5;"
+	[ "$output" = '\x41 is not A' ]
+}
+
+@test "gzip of binary BLOB decompresses byte-exact with system gzip" {
+	system_gunzip "SELECT hex(gzip(bin)) FROM fixture WHERE id = 5;" > "$BATS_TEST_TMPDIR/out"
+	[ "$(xxd -p "$BATS_TEST_TMPDIR/out")" = "00017f80feff" ]
+}
+
+@test "gzip of empty input is a valid empty gzip stream" {
+	system_gunzip "SELECT hex(gzip(txt)) FROM fixture WHERE id = 2;" > "$BATS_TEST_TMPDIR/out"
+	[ ! -s "$BATS_TEST_TMPDIR/out" ]
+}
+
+@test "gzip of NULL is NULL" {
+	run sql "SELECT count(*) FROM fixture WHERE gzip(txt) IS NULL AND gzip(bin) IS NULL;"
+	[ "$status" -eq 0 ]
+	[ "$output" = "1" ]
+}
+
+@test "gzip shrinks repetitive input at least 100x" {
+	run sql "SELECT octet_length(gzip(txt)) * 100 < octet_length(encode(txt)) FROM fixture WHERE id = 6;"
+	[ "$status" -eq 0 ]
+	[ "$output" = "true" ]
+}
+
+@test "gzip is deterministic" {
+	run sql "SELECT bool_and(gzip(txt) = gzip(txt)) FROM fixture;"
+	[ "$status" -eq 0 ]
+	[ "$output" = "true" ]
+}

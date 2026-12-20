@@ -1,0 +1,57 @@
+#
+# Builds the DuckDB shell with the extension linked in and runs the bats black-box suite against it
+#
+name: Black-box Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bats:
+    name: bats (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Install toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/install-tools.sh ${{ runner.os == 'macOS' && 'macos' || 'linux' }}
+
+      - name: Install ccache
+        run: ${{ runner.os == 'macOS' && 'brew install ccache' || 'sudo apt-get install --yes ccache' }}
+
+      - name: Cache ccache and vcpkg binaries
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            .ccache
+            .vcpkg-cache
+          key: bats-${{ runner.os }}-${{ hashFiles('vcpkg.json', '.gitmodules') }}-${{ github.sha }}
+          restore-keys: |
+            bats-${{ runner.os }}-${{ hashFiles('vcpkg.json', '.gitmodules') }}-
+
+      - name: Build
+        run: |
+          mkdir -p "${VCPKG_DEFAULT_BINARY_CACHE}"
+          make release
+
+      - name: Run bats
+        run: bats --filter-tags '!slow' test/bats/

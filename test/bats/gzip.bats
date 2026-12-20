@@ -98,3 +98,12 @@ system_gunzip() {
 	[ "$status" -ne 0 ]
 	[[ "$output" == "Out of Memory Error: "* ]]
 }
+
+# bats test_tags=slow
+@test "the codec running out of memory is reported as out of memory" {
+	# under this limit the codec's own output chunks fail to allocate, before the result heap is reached
+	head -c 314572800 /dev/urandom > "$BATS_TEST_TMPDIR/random.bin"
+	run bash -c "ulimit -v 1575000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');\""
+	[ "$status" -ne 0 ]
+	[[ "$output" == "Out of Memory Error: gzip: "* ]]
+}

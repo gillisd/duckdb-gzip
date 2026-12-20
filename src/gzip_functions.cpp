@@ -4,7 +4,7 @@
 
 #include <cstdint>
 #include <limits>
-#include <stdexcept>
+#include <new>
 #include <string>
 
 namespace duckdb {
@@ -15,6 +15,13 @@ namespace {
 
 //! The longest value a BLOB holds: its length is stored in 32 bits
 constexpr cxx::idx_t MAX_BLOB_SIZE = std::numeric_limits<uint32_t>::max();
+
+//! The V2 C API error codes the codec's unexpected failures are reported with, which select the error class DuckDB
+//! shows (as duckdb-avro does: the C++ API has exception subclasses only for invalid input and interrupts)
+enum class ErrorCode : int {
+	OUT_OF_MEMORY = 3002,
+	INTERNAL = 8001,
+};
 
 //! One direction of the codec: Compress or Decompress
 using Codec = void (*)(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
@@ -44,9 +51,13 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name, C
 		} catch (const cxx::Exception &) {
 			// DuckDB's own errors, such as running out of memory in the result heap, keep their type
 			throw;
+		} catch (const std::bad_alloc &error) {
+			throw cxx::Exception(static_cast<int>(ErrorCode::OUT_OF_MEMORY),
+			                     std::string(function_name) + ": " + error.what());
 		} catch (const std::exception &error) {
-			// the codec running out of memory, or a zlib failure it does not expect: say which function it came from
-			throw std::runtime_error(std::string(function_name) + ": " + error.what());
+			// a zlib failure the codec does not expect
+			throw cxx::Exception(static_cast<int>(ErrorCode::INTERNAL),
+			                     std::string(function_name) + ": " + error.what());
 		}
 		result.SetString(row, cxx::varchar_t(output, static_cast<uint32_t>(size)));
 	}

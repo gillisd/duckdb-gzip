@@ -11,9 +11,9 @@ A DuckDB extension (name: `gzip`) that adds two scalar functions:
 | `gzip(x)` | `VARCHAR` or `BLOB` | `BLOB` | gzip-compresses (RFC 1952 framing, not raw deflate or zlib) |
 | `gunzip(x)` | `BLOB` | `BLOB` | decompresses a gzip stream |
 
-Round-trip invariant: `gunzip(gzip(x)) = x::BLOB` for every value. NULL in → NULL out. Corrupt or non-gzip input to `gunzip` must raise an error. It must not crash or return garbage. The output of `gzip` must also decompress with the system `gzip -d`, so other tools can read it.
+Round-trip invariant: `gunzip(gzip(b)) = b` for every BLOB, and `decode(gunzip(gzip(t))) = t` for every VARCHAR. NULL in → NULL out. Corrupt or non-gzip input to `gunzip` must raise an error. It must not crash or return garbage. The output of `gzip` must also decompress with the system `gzip -d`, so other tools can read it.
 
-As of this writing the repo has only a `.gitignore`. Nothing is built yet. The implementation plan is `docs/superpowers/plans/2026-12-20-gzip-extension.md`.
+The implementation plan is `docs/superpowers/plans/2026-12-20-gzip-extension.md`.
 
 ## Rules for agents
 
@@ -88,35 +88,53 @@ Installed as of 2026-12-20:
 
 **clangd (LSP).** The clangd-lsp plugin is enabled. The compiler is GCC; `clang` itself is deliberately not on `PATH`, and LLVM supplies only clangd, clang-format and clang-tidy. DuckDB's CMake copies `compile_commands.json` to `<repo>/.cache/clangd/` after every build, and `.clangd` (as in `duckdb/.clangd`) sets `CompilationDatabase: .cache/clangd`. Build once before you trust LSP diagnostics. Use the LSP to navigate the C++ API (`duckdb_cpp.hpp` is 7k+ lines).
 
+## Architecture
+
+- `src/gzip_codec.cpp` holds `Compress` and `Decompress`: zlib with the gzip wrapper (`MAX_WBITS + 16`), RAII `Deflater`/`Inflater`, and no DuckDB types. `Decompress` takes concatenated members and rejects anything else (missing magic, corrupt, truncated or trailing data, output over `max_output_size`) by throwing `GzipDataError`.
+- `src/gzip_functions.cpp` is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API, and maps rows onto the codec with one helper (`ExecuteBytes`: NULL in, NULL out). It caps output at the BLOB limit and rethrows codec errors as `cxx::InvalidInputException("gunzip: …")`.
+- `src/gzip_extension.cpp` is only the entrypoint.
+- `gzip(VARCHAR)` exists because VARCHAR has no implicit cast to BLOB, and the explicit `::BLOB` cast decodes `\x` escapes. Text is compressed as its raw UTF-8 bytes.
+- Exec callbacks write NULLs through `result.GetValidityMutable().SetInvalid(row)`. `Vector::SetNull` range-checks against a size the exec result does not carry.
+
 ## Commands
 
-These targets come from `extension-ci-tools` and follow the standard DuckDB extension template. Check them against the Makefile once the submodule is present.
+Run everything from the repo root. The environment comes from `/etc/profile.d/duckdb-ext-toolchain.sh` (`GEN=ninja`, `VCPKG_TOOLCHAIN_PATH`).
 
 ```bash
 git submodule update --init --recursive
-GEN=ninja make release        # → build/release/duckdb and
-                              #   build/release/extension/gzip/gzip.duckdb_extension
-GEN=ninja make debug          # → build/debug/...
-make test                     # sqllogictests in test/sql/ (release build)
-make test_debug
-make format-fix               # clang-format, as in DuckDB
+make release        # → build/release/duckdb (gzip statically linked), build/release/test/unittest,
+                    #   build/release/extension/gzip/gzip.duckdb_extension, .cache/clangd/compile_commands.json
+make debug          # same under build/debug
 ```
 
-The first build compiles all of DuckDB, which takes a long time. Later builds are incremental.
+The first build compiles all of DuckDB. Later builds are incremental.
+
+**Tests:**
+
+```bash
+bats --filter-tags '!slow' test/bats/            # black-box suite (what CI runs)
+bats --filter-tags slow test/bats/               # the 4 GiB decompression-bomb test, local only (~6 GiB RAM)
+bats test/bats/gunzip.bats                       # one file
+bats -f 'concatenated' test/bats/                # tests whose name matches
+./build/release/test/unittest --test-dir . "test/sql/*"   # sqllogictests
+```
+
+Run the sqllogictests through the `unittest` binary directly: `make test` goes through DuckDB's Python test runner.
+
+**Lint**, with the LLVM 23.1.8 tools, both clean:
+
+```bash
+clang-format --dry-run --Werror src/*.cpp src/include/*.hpp
+clang-tidy -p build/release --quiet src/*.cpp
+```
 
 ### Black-box tests (bats + DuckDB CLI)
 
-The primary tests live in `test/bats/`. Each test runs the built CLI against SQL and checks stdout and the exit status:
+The primary tests live in `test/bats/`. `helpers.bash` provides `sql "<query>"`, which loads `test/fixtures/fixture.sql` and runs the query through `build/release/duckdb -no-agent -csv -noheader -bail`. `-no-agent` matters: the v2.0.1 CLI switches to "agent mode" output when `AI_AGENT` is set.
 
-```bash
-bats test/bats/                          # all
-bats test/bats/gzip.bats                 # one file
-bats -f 'round trip' test/bats/          # tests whose name matches
-```
+- The fixture table `fixture(id, txt VARCHAR, bin BLOB)` covers empty values, NULL, multibyte UTF-8, literal `\x` text, raw binary bytes, and large repetitive and less compressible values. Assert inside DuckDB, e.g. `SELECT bool_and(gunzip(gzip(bin)) = bin) FROM fixture`. For text, compare `decode(gunzip(gzip(txt))) = txt`.
+- Interop: `gzip.bats` pipes `hex(gzip(…))` through `xxd -r -p | gzip -dc` (the `system_gunzip` helper fails when the query fails). `gunzip.bats` reads files made by the system `gzip` with `read_blob`.
+- Error tests assert the exit status and the `Invalid Input Error: gunzip: …` message.
+- Never let a pipeline hide a failed query: an empty result can satisfy "empty output" checks.
 
-Conventions for these tests:
-- Use the statically linked binary `build/release/duckdb`, which already contains the extension. To test the loadable artifact, run `duckdb -unsigned` and `LOAD 'build/release/extension/gzip/gzip.duckdb_extension'`.
-- Build fixtures in SQL (for example `test/fixtures/fixture.sql`: a table with `VARCHAR` and `BLOB` columns holding empty strings, NULLs, multibyte UTF-8, embedded `\0` bytes, and large or repetitive values). Run every check inside DuckDB, e.g. `SELECT bool_and(gunzip(gzip(col)) = col::BLOB) FROM fixture`, and compare the CLI output with `-csv` / `-noheader` / `-list` for stable formatting.
-- Include interop checks: `gzip()` output written to a file must decompress with system `gzip -d`, and a file made by system `gzip` must decompress with `gunzip()`. Also check the error path (`gunzip('not gzip'::BLOB)` exits non-zero with a clear message).
-
-The sqllogictests in `test/sql/*.test` (format described in `references/duckdb/AGENTS.md`) are secondary. They exist so that `make test` and the DuckDB CI work as usual.
+The sqllogictests in `test/sql/*.test` are what the reusable distribution pipeline runs on every platform. Their format is in `duckdb/AGENTS.md`.

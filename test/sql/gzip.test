@@ -8,3 +8,18 @@ query I
 SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'gzip'
 ----
 true
+
+query I
+SELECT decode(gunzip(gzip('duck')))
+----
+duck
+
+query I
+SELECT gunzip(gzip(NULL::BLOB)) IS NULL
+----
+true
+
+statement error
+SELECT gunzip('x'::BLOB)
+----
+<REGEX>:.*gunzip: invalid gzip data.*

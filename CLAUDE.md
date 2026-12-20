@@ -58,7 +58,7 @@ The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `
 - `exclude_archs` limits the matrix to Linux and macOS: `windows_amd64;windows_arm64;windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4;wasm_mvp;wasm_eh;wasm_threads`.
 - No `deploy` job: it needs DuckDB's S3 secrets.
 
-The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. `actions/checkout` fetches the submodule shallow and without tags, so a step before those first looks up the submodule commit's tag (`git ls-remote --tags`) and fetches just that tag. The slow (4 GiB) tests run only locally.
+The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. `actions/checkout` fetches the submodule shallow and without tags, so a step before those runs `scripts/fetch-duckdb-release-tag.sh`. The script looks up the submodule commit's tag with `git ls-remote --tags` and fetches just that tag. The slow (4 GiB) tests run only locally.
 
 The submodule commit is the single source of the DuckDB version: the Makefile, `install-tools.sh` and `loadable.bats` all read it as `git -C duckdb describe --tags --exact-match`. Don't pin `v2.0.1` anywhere else.
 
@@ -94,6 +94,7 @@ Installed as of 2026-12-20:
 ## Architecture
 
 - **`src/gzip_codec.cpp`** is zlib with the gzip wrapper (`MAX_WBITS + 16`) and RAII `Deflater`/`Inflater`. It uses no DuckDB types.
+  - `Deflater` sets the header with `deflateSetHeader`: mtime 0, no name, OS 255 (unknown). zlib's default OS byte is the build host's (3 on Linux, 19 on macOS), which would make output differ by platform. A pinned `hex(gzip('hello world'))` in the bats tests and the sqllogictests guards this on every CI platform.
   - zlib calls take 32-bit counts, so every call works on a window of at most `uInt` bytes (`Window`).
   - Both entry points have the shape `void X(input, max_output_size, const Allocator &allocate)`. They throw `GzipError` for rejected input or output over the limit, and call `allocate(size)` exactly once, with the result's exact size, to get the memory the result is written to.
   - **`Compress`** collects deflate output in chunks. The first chunk is `deflateBound`-sized up to 1 MiB, so small results take a single chunk. The chunks are copied once into the allocation. It never pre-allocates or doubles a buffer, so peak memory is input + 2 × output, and an over-limit result stops within 1 MiB of the limit.
@@ -118,7 +119,7 @@ make release        # → build/release/duckdb (gzip statically linked), build/r
 make debug          # same under build/debug
 ```
 
-The first build compiles all of DuckDB. Later builds are incremental. The Makefile sets `OVERRIDE_GIT_DESCRIBE` to the duckdb submodule's exact release tag (v2.0.1). Without it DuckDB stamps a dev version and the commit hash, and official release binaries refuse to `LOAD` the extension. If `DUCKDB_VERSION` (set by the distribution CI) or `OVERRIDE_GIT_DESCRIBE` is already set, the Makefile uses that. Otherwise, when the tag is missing (a shallow submodule clone), `make` stops with an error rather than build a dev-stamped extension. Fix it with `git -C duckdb fetch --tags`.
+The first build compiles all of DuckDB. Later builds are incremental. The Makefile sets `OVERRIDE_GIT_DESCRIBE` to the duckdb submodule's exact release tag (v2.0.1). Without it DuckDB stamps a dev version and the commit hash, and official release binaries refuse to `LOAD` the extension. If `DUCKDB_VERSION` (set by the distribution CI) or `OVERRIDE_GIT_DESCRIBE` is already set, the Makefile uses that. Otherwise, when the tag is missing (a shallow submodule clone), the build goals (`all`, `release`, `debug`, `reldebug`, `relassert`) stop with an error rather than build a dev-stamped extension. Other goals, such as `clean` and `format`, still run. Fix it with `scripts/fetch-duckdb-release-tag.sh`.
 
 **Tests:**
 

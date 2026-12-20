@@ -71,9 +71,15 @@ public:
 	z_stream stream {};
 };
 
-//! Whether the unread input starts another gzip member (its two magic bytes)
-bool AtGzipMember(const z_stream &stream) {
-	return stream.avail_in >= 2 && stream.next_in[0] == 0x1f && stream.next_in[1] == 0x8b;
+//! Whether `bytes` start with the two magic bytes of a gzip member
+bool StartsWithGzipMagic(std::string_view bytes) {
+	return bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0x1f &&
+	       static_cast<unsigned char>(bytes[1]) == 0x8b;
+}
+
+//! The input zlib has not consumed yet
+std::string_view UnreadInput(const z_stream &stream) {
+	return {reinterpret_cast<const char *>(stream.next_in), stream.avail_in};
 }
 
 } // namespace
@@ -98,8 +104,8 @@ std::string Compress(std::string_view input) {
 }
 
 std::string Decompress(std::string_view input, std::size_t max_output_size) {
-	if (input.empty()) {
-		throw GzipDataError("invalid gzip data (empty input)");
+	if (!StartsWithGzipMagic(input)) {
+		throw GzipDataError("invalid gzip data (not a gzip stream)");
 	}
 	Inflater inflater;
 	auto &stream = inflater.stream;
@@ -132,7 +138,7 @@ std::string Decompress(std::string_view input, std::size_t max_output_size) {
 				output.resize(produced);
 				return output;
 			}
-			if (!AtGzipMember(stream)) {
+			if (!StartsWithGzipMagic(UnreadInput(stream))) {
 				throw GzipDataError("trailing data after gzip stream");
 			}
 			inflateReset(&stream);

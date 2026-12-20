@@ -47,10 +47,16 @@ setup() { load helpers; }
 	[[ "$output" == *"Invalid Input Error: gunzip: invalid gzip data"* ]]
 }
 
+@test "gunzip rejects input too short to be gzip as invalid, not truncated" {
+	run sql "SELECT gunzip('x'::BLOB);"
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"Invalid Input Error: gunzip: invalid gzip data"* ]]
+}
+
 @test "gunzip rejects empty input" {
 	run sql "SELECT gunzip(''::BLOB);"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"Invalid Input Error: gunzip: "* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: invalid gzip data"* ]]
 }
 
 @test "gunzip rejects a truncated stream" {

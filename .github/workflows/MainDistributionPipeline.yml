@@ -1,0 +1,44 @@
+#
+# This workflow calls the main distribution pipeline from DuckDB to build and test the extension
+#
+name: Main Extension Distribution Pipeline
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.head_ref || '' }}-${{ github.base_ref || '' }}-${{ github.ref != 'refs/heads/main' || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
+jobs:
+  prepare:
+    name: Prepare
+    runs-on: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-slim' || 'ubuntu-slim' }}
+    outputs:
+      runners: ${{ steps.runners.outputs.runners }}
+    steps:
+      - name: Detect runners
+        id: runners
+        uses: duckdb/duckdb-ci/detect-runners@main
+
+  build:
+    name: Build extension
+    uses: duckdb/extension-ci-tools/.github/workflows/build.yml@v2.0-cyanoptera
+    needs:
+      - prepare
+    with:
+      ci_tools_version: v2.0-cyanoptera
+      groups: |
+        main:
+          config: extension_config.cmake
+          toolchain: main
+      exclude_archs: 'windows_amd64;windows_arm64;windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4;wasm_mvp;wasm_eh;wasm_threads'
+      reduced_ci_mode: disabled
+      vcpkg_commit: 98d7375b79be7551ac3db6fbe668a08da9b1cac5
+      runners: ${{ needs.prepare.outputs.runners }}

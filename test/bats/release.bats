@@ -15,3 +15,10 @@ setup() { load helpers; }
 	# read_blob returns no rows, rather than an error, for a file that is not there
 	[[ "$output" == *'notes.txt.gz,"line one'* ]]
 }
+
+@test "the distribution pipeline builds the platforms description.yml opts in to" {
+	opt_in="$(sed -n 's/^  opt_in_platforms: "\(.*\)"$/\1/p' "$REPO_ROOT/description.yml")"
+	[ -n "$opt_in" ]
+	run grep -Fx "      opt_in_archs: '$opt_in'" "$REPO_ROOT/.github/workflows/MainDistributionPipeline.yml"
+	[ "$status" -eq 0 ]
+}

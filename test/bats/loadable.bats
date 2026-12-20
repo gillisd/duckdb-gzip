@@ -8,7 +8,10 @@ setup() { load helpers; }
 
 @test "the loadable extension loads into the official DuckDB release" {
 	run "$DUCKDB_RELEASE" -no-agent -unsigned -csv -noheader \
-		-c "LOAD '$EXTENSION'; SELECT decode(gunzip(gzip('loadable')));"
+		-c "SELECT count(*) FROM duckdb_functions() WHERE function_name = 'gzip';" \
+		-c "LOAD '$EXTENSION';" \
+		-c "SELECT decode(gunzip(gzip('loadable')));"
 	[ "$status" -eq 0 ]
-	[ "$output" = "loadable" ]
+	# the binary has no gzip of its own, so the function comes from the LOADed file
+	[ "$output" = "$(printf '0\nloadable')" ]
 }

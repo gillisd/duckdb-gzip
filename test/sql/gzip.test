@@ -1,0 +1,10 @@
+# name: test/sql/gzip.test
+# description: gzip and gunzip scalar functions
+# group: [sql]
+
+require gzip
+
+query I
+SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'gzip'
+----
+true

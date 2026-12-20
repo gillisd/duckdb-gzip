@@ -36,7 +36,7 @@ jobs:
         run: scripts/ci/install-tools.sh ${{ runner.os == 'macOS' && 'macos' || 'linux' }}
 
       - name: Install ccache
-        run: ${{ runner.os == 'macOS' && 'brew install ccache' || 'sudo apt-get install --yes ccache' }}
+        run: ${{ runner.os == 'macOS' && 'brew install ccache' || 'sudo apt-get update && sudo apt-get install --yes ccache' }}
 
       - name: Cache ccache and vcpkg binaries
         uses: actions/cache@v6.1.0

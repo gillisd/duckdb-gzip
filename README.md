@@ -90,10 +90,16 @@ export VCPKG_TOOLCHAIN_PATH=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake GEN=
 make release
 ```
 
-This builds `build/release/duckdb`, a DuckDB shell with the extension built in, and `build/release/extension/gzip/gzip.duckdb_extension`. To load your build into a DuckDB shell of the same version, start it with `-unsigned`:
+This builds `build/release/duckdb`, a DuckDB shell with the extension built in, and `build/release/extension/gzip/gzip.duckdb_extension`, which a DuckDB shell of the same version loads when started with `-unsigned`:
 
-```sql
-LOAD 'build/release/extension/gzip/gzip.duckdb_extension';
+```shell
+$ duckdb -unsigned -c "LOAD 'build/release/extension/gzip/gzip.duckdb_extension'; SELECT decode(gunzip(gzip('hi'))) AS text"
+┌─────────┐
+│  text   │
+│ varchar │
+├─────────┤
+│ hi      │
+└─────────┘
 ```
 
 ## Testing

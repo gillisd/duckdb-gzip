@@ -73,7 +73,8 @@ system_gunzip() {
 # bats test_tags=slow
 @test "gzip of incompressible input holds little beyond its input and result" {
 	head -c 536870912 /dev/urandom > "$BATS_TEST_TMPDIR/random.bin"
-	run bash -c "ulimit -v 3200000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SET threads = 1; SELECT octet_length(gzip(content)) > 536870912 FROM read_blob('$BATS_TEST_TMPDIR/random.bin');\""
+	require_memory_limits
+	run sql_with_memory_limit 3200000 "SET threads = 1; SELECT octet_length(gzip(content)) > 536870912 FROM read_blob('$BATS_TEST_TMPDIR/random.bin');"
 	[ "$status" -eq 0 ]
 	[ "$output" = "true" ]
 }
@@ -94,7 +95,8 @@ system_gunzip() {
 @test "DuckDB's own out-of-memory errors keep their type" {
 	# under this limit the result heap's allocation fails, not the codec's own
 	head -c 314572800 /dev/urandom > "$BATS_TEST_TMPDIR/random.bin"
-	run bash -c "ulimit -v 1900000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');\""
+	require_memory_limits
+	run sql_with_memory_limit 1900000 "SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');"
 	[ "$status" -ne 0 ]
 	[[ "$output" == "Out of Memory Error: "* ]]
 	# DuckDB's own message, not the codec's
@@ -105,7 +107,8 @@ system_gunzip() {
 @test "the codec running out of memory is reported as out of memory" {
 	# under this limit the codec's own output chunks fail to allocate, before the result heap is reached
 	head -c 314572800 /dev/urandom > "$BATS_TEST_TMPDIR/random.bin"
-	run bash -c "ulimit -v 1575000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');\""
+	require_memory_limits
+	run sql_with_memory_limit 1575000 "SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');"
 	[ "$status" -ne 0 ]
 	[[ "$output" == "Out of Memory Error: gzip: "* ]]
 }

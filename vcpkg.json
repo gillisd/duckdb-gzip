@@ -2,5 +2,11 @@
 	"dependencies": [
 		"zlib"
 	],
-	"builtin-baseline": "98d7375b79be7551ac3db6fbe668a08da9b1cac5"
+	"builtin-baseline": "98d7375b79be7551ac3db6fbe668a08da9b1cac5",
+	"overrides": [
+		{
+			"name": "zlib",
+			"version": "1.4"
+		}
+	]
 }

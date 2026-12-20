@@ -56,7 +56,7 @@ The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `
 - The workflow ref and `ci_tools_version` are `v2.0-cyanoptera`, matching the DuckDB v2.0.1 submodule. Avro tracks `@main` because it follows DuckDB `main`.
 - `vcpkg_commit` is `vcpkg.json`'s `builtin-baseline`, read by the `prepare` job with `scripts/vcpkg-baseline.sh`. The reusable workflow defaults to vcpkg 2026.06.24, which has no zlib 1.4.
 - **`reduced_ci_mode: disabled`.** In `auto` mode (avro's default), pull-request runs drop every arch with `run_in_reduced_ci_mode: false`, macOS included (see `references/duckdb-ci/matrix/extensions.json` and `matrix.py`). Avro therefore tests macOS only on pushes. This repo must test macOS on every run.
-- `exclude_archs` is avro's (`windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4`), so the matrix covers every platform the community build ships: Linux, macOS, Windows and Wasm.
+- No `exclude_archs`. avro leaves out `windows_amd64_mingw`, but the community build ships it unless the descriptor excludes it, so the matrix here builds everything that build ships: Linux, macOS, Windows (MSVC and MinGW) and Wasm.
 - `opt_in_archs` turns on every architecture that DuckDB's matrix leaves out unless asked (`references/duckdb-ci/matrix/extensions.json`): `linux_amd64_musl;linux_arm64_musl;osx_amd64;windows_arm64`. `description.yml` asks the community build for the same list.
 - No `deploy` job: it needs DuckDB's S3 secrets.
 

@@ -18,7 +18,7 @@ constexpr int GZIP_WINDOW_BITS = MAX_WBITS + 16;
 //! zlib's default deflate memory level
 constexpr int DEFAULT_MEM_LEVEL = 8;
 //! The smallest output buffer Decompress starts from
-constexpr std::size_t MIN_INFLATE_BUFFER = 64 * 1024;
+constexpr std::size_t MIN_INFLATE_BUFFER = std::size_t {64} * 1024;
 
 //! zlib's explanation of a failed call
 std::string ZlibMessage(const z_stream &stream, int status) {

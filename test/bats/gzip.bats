@@ -39,6 +39,13 @@ system_gunzip() {
 	[ "$(xxd -p "$BATS_TEST_TMPDIR/out")" = "00017f80feff" ]
 }
 
+@test "gzip output longer than one 1 MiB chunk decompresses byte-exact with system gzip" {
+	system_gunzip "SELECT hex(gzip(string_agg(md5(i::VARCHAR), '' ORDER BY i))) FROM range(200000) t(i);" > "$BATS_TEST_TMPDIR/out"
+	run sql "SELECT content = (SELECT string_agg(md5(i::VARCHAR), '' ORDER BY i) FROM range(200000) t(i))::BLOB FROM read_blob('$BATS_TEST_TMPDIR/out');"
+	[ "$status" -eq 0 ]
+	[ "$output" = "true" ]
+}
+
 @test "gzip of empty input is a valid empty gzip stream" {
 	system_gunzip "SELECT hex(gzip(txt)) FROM fixture WHERE id = 2;" > "$BATS_TEST_TMPDIR/out"
 	[ ! -s "$BATS_TEST_TMPDIR/out" ]

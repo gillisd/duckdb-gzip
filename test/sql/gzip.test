@@ -132,3 +132,10 @@ ORDER BY i
 3	0
 4	200000
 5	5
+
+# output longer than the first 1 MiB chunk is collected in several chunks and copied out whole
+query III
+SELECT octet_length(gzip(b)) > 1048576 * 2, gunzip(gzip(b)) = b, md5(gunzip(gzip(b))) = md5(b)
+FROM (SELECT encode(string_agg(md5(i::VARCHAR), '' ORDER BY i)) AS b FROM range(200000) t(i))
+----
+true	true	true

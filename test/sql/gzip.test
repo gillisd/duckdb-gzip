@@ -69,3 +69,19 @@ statement error
 SELECT gunzip(gzip('a') || '\x00junk'::BLOB)
 ----
 <REGEX>:.*gunzip: trailing data after gzip stream.*
+
+# the output buffer is full while empty members and trailers remain
+query I
+SELECT decode(gunzip(gzip('x') || gzip('') || gzip('')))
+----
+x
+
+query I
+SELECT octet_length(gunzip(gzip(repeat('a', 100000)) || gzip('') || gzip('bc')))
+----
+100002
+
+statement error
+SELECT gunzip(gzip('first') || unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM (SELECT hex(gzip('second')) AS x)
+----
+<REGEX>:.*gunzip: invalid gzip data.*

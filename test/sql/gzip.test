@@ -70,12 +70,14 @@ SELECT gunzip(gzip('a') || '\x00junk'::BLOB)
 ----
 <REGEX>:.*gunzip: trailing data after gzip stream.*
 
-# the output buffer is full while empty members and trailers remain
+# empty members after a short one
 query I
 SELECT decode(gunzip(gzip('x') || gzip('') || gzip('')))
 ----
 x
 
+# output past the 64 KiB scratch buffer is inflated again into an exactly sized buffer, which is full while
+# empty members and trailers remain
 query I
 SELECT octet_length(gunzip(gzip(repeat('a', 100000)) || gzip('') || gzip('bc')))
 ----

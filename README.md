@@ -44,7 +44,7 @@ export VCPKG_TOOLCHAIN_PATH=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake GEN=
 make release
 ```
 
-This produces a DuckDB shell with the extension built in, `build/release/duckdb`, and the loadable extension, `build/release/extension/gzip/gzip.duckdb_extension`. To use the loadable extension in a DuckDB v2.0.1 shell started with `-unsigned`:
+This produces a DuckDB shell with the extension built in, `build/release/duckdb`, and the loadable extension, `build/release/extension/gzip/gzip.duckdb_extension`. The build is stamped with the release the `duckdb` submodule is pinned to, v2.0.1, so the official v2.0.1 `duckdb` binary loads the extension when started with `-unsigned`:
 
 ```sql
 LOAD 'path/to/gzip.duckdb_extension';
@@ -53,7 +53,8 @@ LOAD 'path/to/gzip.duckdb_extension';
 ## Testing
 
 ```shell
-bats --filter-tags '!slow' test/bats/                      # black-box tests against the built shell (bats-core)
+bats --filter-tags '!slow' test/bats/                      # black-box tests (bats-core); loadable.bats needs the
+                                                           # official v2.0.1 `duckdb` on PATH (or DUCKDB_RELEASE=path)
 ./build/release/test/unittest --test-dir . "test/sql/*"    # sqllogictests
 ```
 

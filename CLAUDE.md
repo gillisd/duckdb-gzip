@@ -58,7 +58,7 @@ The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `
 - `exclude_archs` limits the matrix to Linux and macOS: `windows_amd64;windows_arm64;windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4;wasm_mvp;wasm_eh;wasm_threads`.
 - No `deploy` job: it needs DuckDB's S3 secrets.
 
-The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, and vcpkg at the pinned commit. The slow (4 GiB) test runs only locally.
+The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. The slow (4 GiB) test runs only locally.
 
 ## Key facts from the references
 
@@ -83,8 +83,9 @@ Installed as of 2026-12-20:
 | Ninja 1.13.2, bats 1.14.0 | `/usr/local/bin` |
 | LLVM 23.1.8: `clangd`, `clang-format`, `clang-tidy` | `/opt/LLVM-23.1.8-Linux-ARM64`, those three symlinked into `/usr/local/bin` |
 | vcpkg at `98d7375…` (zlib 1.4), bootstrapped | `/opt/vcpkg` |
+| Official DuckDB v2.0.1 CLI (for `loadable.bats`) | `/opt/duckdb-v2.0.1/duckdb`, symlinked as `/usr/local/bin/duckdb` |
 
-`/etc/profile.d/duckdb-ext-toolchain.sh`, sourced from `~/.zshenv`, exports `VCPKG_ROOT`, `VCPKG_TOOLCHAIN_PATH`, `VCPKG_FORCE_SYSTEM_BINARIES=1` (vcpkg requires it on aarch64) and `GEN=ninja`. There is no system `duckdb` CLI: the tests use the one this build produces, so its version always matches the extension.
+`/etc/profile.d/duckdb-ext-toolchain.sh`, sourced from `~/.zshenv`, exports `VCPKG_ROOT`, `VCPKG_TOOLCHAIN_PATH`, `VCPKG_FORCE_SYSTEM_BINARIES=1` (vcpkg requires it on aarch64) and `GEN=ninja`. The black-box tests drive the shell this build produces (`build/release/duckdb`). The `duckdb` on `PATH` is the official release binary, used only to prove that the loadable artifact loads into it.
 
 **clangd (LSP).** The clangd-lsp plugin is enabled. The compiler is GCC; `clang` itself is deliberately not on `PATH`, and LLVM supplies only clangd, clang-format and clang-tidy. DuckDB's CMake copies `compile_commands.json` to `<repo>/.cache/clangd/` after every build, and `.clangd` (as in `duckdb/.clangd`) sets `CompilationDatabase: .cache/clangd`. Build once before you trust LSP diagnostics. Use the LSP to navigate the C++ API (`duckdb_cpp.hpp` is 7k+ lines).
 
@@ -97,7 +98,7 @@ Installed as of 2026-12-20:
   - **`Decompress`** runs `InflateMembers` twice at most. The first pass validates everything (magic, every concatenated member, CRCs, trailing data, the limit) and counts the output into a 64 KiB scratch buffer that keeps the first 64 KiB. Output that fits is copied out of the scratch buffer. Longer output is inflated a second time, straight into the allocation. Oversized output is rejected without being held.
 - **`src/gzip_functions.cpp`** is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API.
   - Both exec callbacks are `Execute(input, name, codec)`. It handles NULL in, NULL out, reads each row's bytes, and passes an allocator backed by the result vector's string heap (`GetHeap().Allocate`).
-  - It places each result with `SetString`, with no copy, and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`.
+  - It places each result with `SetString`, with no further copy (results of 12 bytes or less are stored inline by `varchar_t`), and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`.
   - The heap memory belongs to the result vector and is freed by DuckDB. Like all string data, it is not counted against `memory_limit`.
   - The cap is `MAX_BLOB_SIZE` (2^32 - 1).
 - **`src/gzip_extension.cpp`** is only the entrypoint.
@@ -115,7 +116,7 @@ make release        # → build/release/duckdb (gzip statically linked), build/r
 make debug          # same under build/debug
 ```
 
-The first build compiles all of DuckDB. Later builds are incremental.
+The first build compiles all of DuckDB. Later builds are incremental. The Makefile sets `OVERRIDE_GIT_DESCRIBE` to the duckdb submodule's exact release tag (v2.0.1). Without it DuckDB stamps a dev version and the commit hash, and official release binaries refuse to `LOAD` the extension.
 
 **Tests:**
 
@@ -143,6 +144,7 @@ The primary tests live in `test/bats/`. `helpers.bash` provides `sql "<query>"`,
 - The fixture table `fixture(id, txt VARCHAR, bin BLOB)` covers empty values, NULL, multibyte UTF-8, literal `\x` text, raw binary bytes, and large repetitive and less compressible values. Assert inside DuckDB, e.g. `SELECT bool_and(gunzip(gzip(bin)) = bin) FROM fixture`. For text, compare `decode(gunzip(gzip(txt))) = txt`.
 - Interop: `gzip.bats` pipes `hex(gzip(…))` through `xxd -r -p | gzip -dc` (the `system_gunzip` helper fails when the query fails). `gunzip.bats` reads files made by the system `gzip` with `read_blob`.
 - Error tests assert the exit status and the `Invalid Input Error: gunzip: …` message.
+- `loadable.bats` loads `build/release/extension/gzip/gzip.duckdb_extension` into the official release binary (`$DUCKDB_RELEASE`, default `duckdb` on `PATH`) and checks that binary is the submodule's tag. CI installs that binary in `scripts/ci/install-tools.sh`.
 - Never let a pipeline hide a failed query: an empty result can satisfy "empty output" checks.
 
 The sqllogictests in `test/sql/*.test` are what the reusable distribution pipeline runs on every platform. Their format is in `duckdb/AGENTS.md`.

@@ -125,7 +125,8 @@ The first build compiles all of DuckDB. Later builds are incremental. The Makefi
 
 ```bash
 bats --filter-tags '!slow' test/bats/            # black-box suite (what CI runs)
-bats --filter-tags slow test/bats/               # 4 GiB and memory-bound tests (max-size gzip, incompressible gzip and decompression bomb under ulimit -v), local only (~9 GiB RAM)
+bats --filter-tags slow test/bats/               # 4 GiB limit and memory-bound tests (both directions over the limit,
+                                                 # max-size gzip, ulimit -v bounds), local only (~9 GiB RAM, disk-backed input)
 bats test/bats/gunzip.bats                       # one file
 bats -f 'concatenated' test/bats/                # tests whose name matches
 ./build/release/test/unittest --test-dir . "test/sql/*"   # sqllogictests

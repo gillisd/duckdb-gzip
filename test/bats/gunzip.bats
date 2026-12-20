@@ -62,26 +62,26 @@ setup() { load helpers; }
 @test "gunzip rejects a truncated stream" {
 	run sql "SELECT gunzip(unhex(left(hex(gzip('hello world')), 30)));"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: truncated gzip data"* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: truncated gzip data"* ]]
 }
 
 @test "gunzip rejects a bad CRC" {
 	run sql "WITH h AS (SELECT hex(gzip('hello world')) AS x)
 	         SELECT gunzip(unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM h;"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: invalid gzip data (incorrect data check)"* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: invalid gzip data (incorrect data check)"* ]]
 }
 
 @test "gunzip rejects trailing garbage" {
 	run sql "SELECT gunzip(gzip('a') || '\x00junk'::BLOB);"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: trailing data after gzip stream"* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: trailing data after gzip stream"* ]]
 }
 
 @test "one bad row fails the whole query" {
 	run sql "SELECT gunzip(b) FROM (VALUES (gzip('ok')), ('bad'::BLOB)) t(b);"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: "* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: invalid gzip data (not a gzip stream)"* ]]
 }
 
 # bats test_tags=slow
@@ -89,17 +89,17 @@ setup() { load helpers; }
 	head -c 4294967296 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/bomb.gz"
 	run sql "SELECT octet_length(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/bomb.gz');"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
 }
 
 @test "gunzip rejects a corrupt member after a valid one" {
 	run sql "SELECT gunzip(gzip('ok') || unhex(left(hex(gzip('second')), 30)));"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: truncated gzip data"* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: truncated gzip data"* ]]
 	run sql "WITH h AS (SELECT hex(gzip('second')) AS x)
 	         SELECT gunzip(gzip('ok') || unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM h;"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: invalid gzip data (incorrect data check)"* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: invalid gzip data (incorrect data check)"* ]]
 }
 
 @test "gunzip round-trips many vectors with NULLs and constants" {
@@ -115,5 +115,15 @@ setup() { load helpers; }
 	head -c 4294967296 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/bomb.gz"
 	run bash -c "ulimit -v 3000000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SELECT octet_length(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/bomb.gz');\""
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
+}
+
+# bats test_tags=slow
+@test "gunzip returns a value of the maximum BLOB size" {
+	truncate -s 4294967295 "$BATS_TEST_TMPDIR/max.bin"
+	gzip -1 < "$BATS_TEST_TMPDIR/max.bin" > "$BATS_TEST_TMPDIR/max.gz"
+	rm "$BATS_TEST_TMPDIR/max.bin"
+	run sql "SET threads = 1; SELECT octet_length(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/max.gz');"
+	[ "$status" -eq 0 ]
+	[ "$output" = "4294967295" ]
 }

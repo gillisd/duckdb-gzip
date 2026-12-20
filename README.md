@@ -98,6 +98,8 @@ LOAD 'build/release/extension/gzip/gzip.duckdb_extension';
 
 ## Testing
 
+The black-box tests need [bats-core](https://github.com/bats-core/bats-core), `xxd`, `gzip`, and the official `duckdb` CLI of the same version on `PATH` (or named by `DUCKDB_RELEASE`), which `loadable.bats` loads your build into.
+
 ```shell
 bats --filter-tags '!slow' test/bats/                      # black-box tests (bats-core)
 ./build/release/test/unittest --test-dir . "test/sql/*"    # sqllogictests

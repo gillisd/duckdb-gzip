@@ -35,7 +35,7 @@ Compress a column:
 
 ```sql
 CREATE TABLE logs AS SELECT range AS id, repeat('GET /index.html 200 ', 50) AS line FROM range(3);
-SELECT id, octet_length(line::BLOB) AS raw_bytes, octet_length(gzip(line)) AS gzip_bytes FROM logs;
+SELECT id, strlen(line) AS raw_bytes, octet_length(gzip(line)) AS gzip_bytes FROM logs;
 ```
 ```
 ┌───────┬───────────┬────────────┐

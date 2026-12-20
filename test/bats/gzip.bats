@@ -103,7 +103,7 @@ system_gunzip() {
 	[ "$status" -ne 0 ]
 	[[ "$output" == "Out of Memory Error: "* ]]
 	# DuckDB's own message, not the codec's
-	[[ "$output" != *"gzip: std::bad_alloc"* ]]
+	[[ "$output" != *"gzip: failed to allocate memory"* ]]
 }
 
 # bats test_tags=slow
@@ -113,5 +113,5 @@ system_gunzip() {
 	head -c 314572800 /dev/urandom > "$BATS_TEST_TMPDIR/random.bin"
 	run sql_with_memory_limit 1575000 "SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');"
 	[ "$status" -ne 0 ]
-	[[ "$output" == "Out of Memory Error: gzip: "* ]]
+	[[ "$output" == "Out of Memory Error: gzip: failed to allocate memory"* ]]
 }

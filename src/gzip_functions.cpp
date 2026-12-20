@@ -39,8 +39,8 @@ enum class ErrorCode : int {
 	} catch (const cxx::Exception &) {
 		// DuckDB's own errors, such as running out of memory in the result heap, keep their type
 		throw;
-	} catch (const std::bad_alloc &error) {
-		throw cxx::Exception(static_cast<int>(ErrorCode::OUT_OF_MEMORY), prefix + error.what());
+	} catch (const std::bad_alloc &) {
+		throw cxx::Exception(static_cast<int>(ErrorCode::OUT_OF_MEMORY), prefix + "failed to allocate memory");
 	} catch (const std::exception &error) {
 		// a zlib failure the codec does not expect
 		throw cxx::Exception(static_cast<int>(ErrorCode::INTERNAL), prefix + error.what());

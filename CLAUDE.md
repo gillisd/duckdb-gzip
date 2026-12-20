@@ -115,7 +115,7 @@ Installed as of 2026-12-20:
     - `GzipSizeLimitError`, a `GzipError` subclass for output over the limit, is caught first and becomes code 2003, an Out of Range Error, as DuckDB reports a string too long for its type.
     - `cxx::Exception`, DuckDB's own errors such as running out of memory in the result heap, is rethrown unchanged so it keeps its type. Catch it before `std::exception`: it derives from `std::runtime_error`.
     - The codec's own failures get their DuckDB error class from a V2 C API error code, as duckdb-avro does (`ErrorCode`, then `cxx::Exception(code, message)`): the C++ API has exception subclasses only for invalid input and interrupts.
-      - `std::bad_alloc` becomes code 3002, shown as `Out of Memory Error: gzip: std::bad_alloc`. The codec's own memory is not small: `Compress`'s chunks grow with the output.
+      - `std::bad_alloc` becomes code 3002, shown as `Out of Memory Error: gzip: failed to allocate memory`. The codec's own memory is not small: `Compress`'s chunks grow with the output.
       - Any other `std::exception`, which would be a zlib failure the codec doesn't expect, becomes 8001, shown as an Internal Error.
       - Code 8001 invalidates the database instance until restart, as DuckDB's own internal errors do. Never route a failure that can actually happen to it.
     - Slow bats tests pin both out-of-memory paths with `ulimit -v`.

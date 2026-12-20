@@ -19,6 +19,7 @@ docs:
   hello_world: |
     SELECT gzip('hello world') AS compressed;
     SELECT decode(gunzip(gzip('hello world'))) AS text;
+    COPY (FROM (VALUES ('line one'), ('line two'))) TO 'notes.txt.gz' (FORMAT csv, HEADER false, COMPRESSION gzip);
     SELECT filename, decode(gunzip(content)) AS text FROM read_blob('notes.txt.gz');
   extended_description: |
     gzip(data) compresses a VARCHAR or BLOB into a standard gzip stream (RFC 1952) that gzip -d and every other

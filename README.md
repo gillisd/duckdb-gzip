@@ -51,6 +51,7 @@ SELECT id, octet_length(line::BLOB) AS raw_bytes, octet_length(gzip(line)) AS gz
 Read `.gz` files:
 
 ```sql
+COPY (FROM (VALUES ('line one'), ('line two'))) TO 'notes.txt.gz' (FORMAT csv, HEADER false, COMPRESSION gzip);
 SELECT filename, decode(gunzip(content)) AS text FROM read_blob('notes.txt.gz');
 ```
 ```

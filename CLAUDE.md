@@ -62,7 +62,7 @@ The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `
 
 ## Release (community extensions)
 
-`description.yml` is the descriptor to submit as `extensions/gzip/description.yml` in `duckdb/community-extensions` (cloned at `references/community-extensions`), with `repo.ref` set to the released commit. That build defaults to a vcpkg without zlib 1.4, so the descriptor sets `vcpkg_commit` to `vcpkg.json`'s `builtin-baseline`. Bumping zlib means updating that commit too. Its `docs.hello_world` mirrors the README examples.
+`description.yml` is the descriptor to submit as `extensions/gzip/description.yml` in `duckdb/community-extensions` (cloned at `references/community-extensions`), with `repo.ref` set to the released commit. That build defaults to a vcpkg without zlib 1.4, so the descriptor sets `vcpkg_commit` to `vcpkg.json`'s `builtin-baseline`. Bumping zlib means updating that commit too. Its `docs.hello_world` mirrors the README examples, and `release.bats` runs it in an empty directory.
 
 The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. `actions/checkout` fetches the submodule shallow and without tags, so a step before those runs `scripts/fetch-duckdb-release-tag.sh`. The script looks up the submodule commit's tag with `git ls-remote --tags` and fetches just that tag. The slow (4 GiB) tests run only locally.
 

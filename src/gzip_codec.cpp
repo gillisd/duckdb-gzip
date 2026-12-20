@@ -84,10 +84,12 @@ std::size_t InflateMembers(z_stream &stream, std::string_view input, std::size_t
 
 		auto status = inflate(&stream, Z_NO_FLUSH);
 		consumed += in_window - stream.avail_in;
-		produced += out_window - stream.avail_out;
-		if (produced > max_output_size || (status == Z_BUF_ERROR && out_window == 0)) {
+		const std::size_t written = out_window - stream.avail_out;
+		// compared with the room left, so `produced` never passes the limit and cannot wrap where size_t is 32-bit
+		if (written > max_output_size - produced || (status == Z_BUF_ERROR && out_window == 0)) {
 			ThrowSizeLimitExceeded("decompressed", max_output_size);
 		}
+		produced += written;
 
 		switch (status) {
 		case Z_OK:
@@ -210,11 +212,12 @@ void Compressor::Compress(std::string_view input, std::size_t max_output_size, c
 			ThrowZlibError(stream, status);
 		}
 		consumed += in_window - stream.avail_in;
-		chunk_used += out_window - stream.avail_out;
-		produced += out_window - stream.avail_out;
-		if (produced > max_output_size) {
+		const std::size_t written = out_window - stream.avail_out;
+		if (written > max_output_size - produced) {
 			ThrowSizeLimitExceeded("compressed", max_output_size);
 		}
+		chunk_used += written;
+		produced += written;
 	} while (status != Z_STREAM_END);
 
 	auto *output = allocate(produced);

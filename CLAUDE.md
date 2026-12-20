@@ -93,6 +93,7 @@ Installed as of 2026-12-20:
 | LLVM 23.1.8: `clangd`, `clang-format`, `clang-tidy` | `/opt/LLVM-23.1.8-Linux-ARM64`, those three symlinked into `/usr/local/bin` |
 | vcpkg at `98d7375…` (zlib 1.4), bootstrapped | `/opt/vcpkg` |
 | Official DuckDB v2.0.1 CLI (for `loadable.bats`) | `/opt/duckdb-v2.0.1/duckdb`, symlinked as `/usr/local/bin/duckdb` |
+| Emscripten 7.0.5 (`em++`, for `wasm32.bats`) | `/opt/emsdk`, with `upstream/emscripten` on `PATH`; `node` is the system one |
 
 `/etc/profile.d/duckdb-ext-toolchain.sh`, sourced from `~/.zshenv`, exports `VCPKG_ROOT`, `VCPKG_TOOLCHAIN_PATH`, `VCPKG_FORCE_SYSTEM_BINARIES=1` (vcpkg requires it on aarch64) and `GEN=ninja`. The black-box tests drive the shell this build produces (`build/release/duckdb`). The `duckdb` on `PATH` is the official release binary, used only to prove that the loadable artifact loads into it.
 
@@ -104,6 +105,7 @@ Installed as of 2026-12-20:
   - **`Compressor`** and **`Decompressor`** each own one zlib stream: an RAII `Deflater`/`Inflater` behind a pimpl, so the header doesn't include zlib. They reset it between values, which makes setup once per vector rather than once per row.
   - `Deflater::Reset` sets the header with `deflateSetHeader`: mtime 0, no name, OS 255 (unknown). zlib's default OS byte is the build host's (3 on Linux, 19 on macOS), which would make output differ by platform. `deflateReset` drops a custom header (zlib `deflate.c`), so it is set again on every reset. A pinned `hex(gzip('hello world'))` and a per-row header check in the tests guard this on every CI platform.
   - zlib calls take 32-bit counts, so every call works on a window of at most `uInt` bytes (`Window`).
+  - `produced` never passes `max_output_size`: each call's output is compared with the room left before it is added. On Wasm, `std::size_t` is 32-bit and the 4 GiB cap is its largest value, so a total compared after adding would wrap. `wasm32.bats` builds the codec for wasm32 with `em++` and runs it under node to check this, because CI builds Wasm without running it.
   - Both methods have the shape `void X(input, max_output_size, const Allocator &allocate)`. They throw `GzipError` for rejected input or output over the limit, and call `allocate(size)` exactly once, with the result's exact size, to get the memory the result is written to.
   - **`Compress`** collects deflate output in chunks. The first chunk is `deflateBound`-sized up to 1 MiB, so small results take a single chunk. The chunks are copied once into the allocation. It never pre-allocates or doubles a buffer, so peak memory is input + 2 × output, and an over-limit result stops within 1 MiB of the limit.
   - **`Decompress`** runs `InflateMembers` twice at most. The first pass validates everything (magic, every concatenated member, CRCs, trailing data, the limit) and counts the output into a 64 KiB scratch buffer that keeps the first 64 KiB. Zero padding after the last member ends the input, as it does for `gzip -d`. Anything else after a member must be another member. Output that fits is copied out of the scratch buffer. Longer output is inflated a second time, straight into the allocation. Oversized output is rejected without being held.
@@ -142,6 +144,7 @@ The first build compiles all of DuckDB. Later builds are incremental. The Makefi
 bats --filter-tags '!slow' test/bats/            # black-box suite (what CI runs)
 bats --filter-tags slow test/bats/               # 4 GiB limit and memory-bound tests (both directions over the limit,
                                                  # max-size gzip, ulimit -v bounds), local only (~9 GiB RAM, disk-backed input)
+                                                 # and the wasm32 limit test (needs em++ and node)
 bats test/bats/gunzip.bats                       # one file
 bats -f 'concatenated' test/bats/                # tests whose name matches
 ./build/release/test/unittest --test-dir . "test/sql/*"   # sqllogictests

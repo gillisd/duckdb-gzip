@@ -41,6 +41,8 @@ tools="${RUNNER_TOOL_CACHE:-${HOME}/.local}/duckdb-gzip-tools"
 mkdir -p "${tools}/bin"
 cd "${tools}"
 
+# Everything comes from the projects' own GitHub releases over authenticated HTTPS. CMake is the only one that
+# publishes a checksum file, so it alone is also checked against one; nothing installed here ships in an artifact.
 gh release download "v${CMAKE_VERSION}" --repo Kitware/CMake --clobber \
 	--pattern "${cmake_asset}" --pattern "cmake-${CMAKE_VERSION}-SHA-256.txt"
 grep " ${cmake_asset}\$" "cmake-${CMAKE_VERSION}-SHA-256.txt" | shasum -a 256 --check

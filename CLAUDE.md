@@ -102,10 +102,12 @@ Installed as of 2026-12-20:
 - **`src/gzip_functions.cpp`** is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API.
   - Both exec callbacks are `Execute(input, name, codec)`. It handles NULL in, NULL out, reads each row's bytes, and passes an allocator backed by the result vector's string heap (`GetHeap().Allocate`).
   - It places each result with `SetString`, with no further copy (results of 12 bytes or less are stored inline by `varchar_t`), and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`. Its other catches:
+    - `GzipSizeLimitError`, a `GzipError` subclass for output over the limit, is caught first and becomes code 2003, an Out of Range Error, as DuckDB reports a string too long for its type.
     - `cxx::Exception`, DuckDB's own errors such as running out of memory in the result heap, is rethrown unchanged so it keeps its type. Catch it before `std::exception`: it derives from `std::runtime_error`.
     - The codec's own failures get their DuckDB error class from a V2 C API error code, as duckdb-avro does (`ErrorCode`, then `cxx::Exception(code, message)`): the C++ API has exception subclasses only for invalid input and interrupts.
       - `std::bad_alloc` becomes code 3002, shown as `Out of Memory Error: gzip: std::bad_alloc`. The codec's own memory is not small: `Compress`'s chunks grow with the output.
       - Any other `std::exception`, which would be a zlib failure the codec doesn't expect, becomes 8001, shown as an Internal Error.
+      - Code 8001 invalidates the database instance until restart, as DuckDB's own internal errors do. Never route a failure that can actually happen to it.
     - Slow bats tests pin both out-of-memory paths with `ulimit -v`.
   - The heap memory belongs to the result vector and is freed by DuckDB. Like all string data, it is not counted against `memory_limit`.
   - The cap is `MAX_BLOB_SIZE` (2^32 - 1).

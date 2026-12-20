@@ -29,7 +29,8 @@ Both functions return NULL for NULL input.
 - corrupt data or a bad CRC (`gunzip: invalid gzip data (…)`)
 - a stream that ends early (`gunzip: truncated gzip data`)
 - bytes after the last member, including zero padding (`gunzip: trailing data after gzip stream`)
-- output larger than a BLOB can hold, 4294967295 bytes (`gunzip: decompressed size exceeds the 4294967295-byte limit`)
+
+Output larger than a BLOB can hold, 4294967295 bytes, raises an `Out of Range Error` (`gunzip: decompressed size exceeds the 4294967295-byte limit`), as DuckDB does for any string too long for its type.
 
 `gunzip` validates the whole input before it allocates any output. A row that would decompress past the limit is rejected without being expanded in memory. `gzip` reports the same limit for its own output. Compressed size is only known at the end, so near the limit `gzip` holds up to about the input's size again in memory before it can reject the row.
 

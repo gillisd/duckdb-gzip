@@ -66,6 +66,8 @@ The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `
 
 The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. `actions/checkout` fetches the submodule shallow and without tags, so a step before those runs `scripts/fetch-duckdb-release-tag.sh`. The script looks up the submodule commit's tag with `git ls-remote --tags` and fetches just that tag. The slow (4 GiB) tests run only locally.
 
+A third workflow, `CommunityBuild.yml`, runs on every push. It builds through `_extension_distribution.yml`, the reusable workflow `duckdb/community-extensions` calls, rather than `build.yml`. Its inputs come from `description.yml` (name, `opt_in_platforms`, `vcpkg_commit`) and from the submodule (release tag and commit), as the community build passes them. So the submission's build path has already run green here.
+
 The submodule commit is the single source of the DuckDB version: the Makefile, `install-tools.sh` and `loadable.bats` all read it as `git -C duckdb describe --tags --exact-match`. Don't pin `v2.0.1` anywhere else.
 
 ## Key facts from the references

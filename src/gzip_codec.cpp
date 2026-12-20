@@ -92,15 +92,18 @@ std::size_t InflateMembers(z_stream &stream, std::string_view input, std::size_t
 		switch (status) {
 		case Z_OK:
 			break;
-		case Z_STREAM_END:
-			if (consumed == input.size()) {
+		case Z_STREAM_END: {
+			const auto rest = input.substr(consumed);
+			// gzip -d ignores zero padding after the last member, such as a tape block's
+			if (std::all_of(rest.begin(), rest.end(), [](char byte) { return byte == '\0'; })) {
 				return produced;
 			}
-			if (!StartsWithGzipMagic(input.substr(consumed))) {
+			if (!StartsWithGzipMagic(rest)) {
 				throw GzipError("trailing data after gzip stream");
 			}
 			inflateReset(&stream);
 			break;
+		}
 		case Z_BUF_ERROR:
 			// no progress was possible, so the input ran out before the member did
 			throw GzipError("truncated gzip data");

@@ -70,6 +70,12 @@ SELECT gunzip(gzip('a') || '\x00junk'::BLOB)
 ----
 <REGEX>:.*Invalid Input Error: gunzip: trailing data after gzip stream.*
 
+# zero padding after the last member is ignored, as gzip -d does
+query I
+SELECT decode(gunzip(gzip('a') || '\x00\x00\x00\x00'::BLOB))
+----
+a
+
 # empty members after a short one
 query I
 SELECT decode(gunzip(gzip('x') || gzip('') || gzip('')))

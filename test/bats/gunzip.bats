@@ -88,6 +88,20 @@ setup() { load helpers; }
 	[[ "$output" == *"Invalid Input Error: gunzip: trailing data after gzip stream"* ]]
 }
 
+@test "gunzip ignores zero padding after the last member, as gzip -d does" {
+	printf abc | gzip > "$BATS_TEST_TMPDIR/padded.gz"
+	printf '\0\0\0\0' >> "$BATS_TEST_TMPDIR/padded.gz"
+	run sql "SELECT decode(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/padded.gz');"
+	[ "$status" -eq 0 ]
+	[ "$output" = "abc" ]
+}
+
+@test "gunzip rejects a member after zero padding" {
+	run sql "SELECT gunzip(gzip('a') || '\x00\x00'::BLOB || gzip('b'));"
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"Invalid Input Error: gunzip: trailing data after gzip stream"* ]]
+}
+
 @test "gunzip treats trailing gzip magic as a truncated member" {
 	run sql "SELECT gunzip(gzip('a') || '\x1F\x8B'::BLOB);"
 	[ "$status" -ne 0 ]

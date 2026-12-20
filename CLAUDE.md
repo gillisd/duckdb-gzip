@@ -90,18 +90,19 @@ Installed as of 2026-12-20:
 
 ## Architecture
 
-- `src/gzip_codec.cpp` is zlib with the gzip wrapper (`MAX_WBITS + 16`), RAII `Deflater`/`Inflater`, and no DuckDB types. zlib calls take 32-bit counts, so every call works on a window of at most `uInt` bytes (`Window`). Every entry point takes the caller's size limit and throws `GzipError` past it:
-  - `Compress(input, max)` grows its output from 64 KiB. It never pre-allocates `deflateBound`, which would double peak memory near the 4 GiB limit.
-  - `DecompressedSize(input, max)` validates the whole input (magic, every concatenated member, CRCs, trailing data) and counts the output into a 64 KiB scratch buffer. Oversized output is rejected without being held.
-  - `DecompressInto(input, out, size)` inflates validated input into exactly `size` bytes.
-  - Both decompression functions share `InflateMembers`, which is generic over where the output goes.
-- `src/gzip_functions.cpp` is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API.
-  - `ForEachRow` handles NULL in, NULL out, reads each row's bytes, and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`.
-  - `gunzip` sizes first, then allocates exactly that much in the result vector's heap (`GetHeap().Allocate`) and decompresses in place. There is no intermediate buffer and no copy, and the memory is DuckDB's.
-  - Both functions cap output at `MAX_BLOB_SIZE` (2^32 - 1).
-- `src/gzip_extension.cpp` is only the entrypoint.
-- `gzip(VARCHAR)` exists because VARCHAR has no implicit cast to BLOB, and the explicit `::BLOB` cast decodes `\x` escapes. Text is compressed as its raw UTF-8 bytes.
-- Exec callbacks write NULLs through `result.GetValidityMutable().SetInvalid(row)`. `Vector::SetNull` range-checks against a size the exec result does not carry.
+- **`src/gzip_codec.cpp`** is zlib with the gzip wrapper (`MAX_WBITS + 16`) and RAII `Deflater`/`Inflater`. It uses no DuckDB types.
+  - zlib calls take 32-bit counts, so every call works on a window of at most `uInt` bytes (`Window`).
+  - Both entry points have the shape `void X(input, max_output_size, const Allocator &allocate)`. They throw `GzipError` for rejected input or output over the limit, and call `allocate(size)` exactly once, with the result's exact size, to get the memory the result is written to.
+  - **`Compress`** collects deflate output in chunks. The first chunk is `deflateBound`-sized up to 1 MiB, so small results take a single chunk. The chunks are copied once into the allocation. It never pre-allocates or doubles a buffer, so peak memory is input + 2 × output, and an over-limit result stops within 1 MiB of the limit.
+  - **`Decompress`** runs `InflateMembers` twice at most. The first pass validates everything (magic, every concatenated member, CRCs, trailing data, the limit) and counts the output into a 64 KiB scratch buffer that keeps the first 64 KiB. Output that fits is copied out of the scratch buffer. Longer output is inflated a second time, straight into the allocation. Oversized output is rejected without being held.
+- **`src/gzip_functions.cpp`** is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API.
+  - Both exec callbacks are `Execute(input, name, codec)`. It handles NULL in, NULL out, reads each row's bytes, and passes an allocator backed by the result vector's string heap (`GetHeap().Allocate`).
+  - It places each result with `SetString`, with no copy, and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`.
+  - The heap memory belongs to the result vector and is freed by DuckDB. Like all string data, it is not counted against `memory_limit`.
+  - The cap is `MAX_BLOB_SIZE` (2^32 - 1).
+- **`src/gzip_extension.cpp`** is only the entrypoint.
+- **`gzip(VARCHAR)`** exists because VARCHAR has no implicit cast to BLOB, and the explicit `::BLOB` cast decodes `\x` escapes. Text is compressed as its raw UTF-8 bytes.
+- **NULLs** are written through `result.GetValidityMutable().SetInvalid(row)`. `Vector::SetNull` range-checks against a size the exec result does not carry.
 
 ## Commands
 
@@ -120,7 +121,7 @@ The first build compiles all of DuckDB. Later builds are incremental.
 
 ```bash
 bats --filter-tags '!slow' test/bats/            # black-box suite (what CI runs)
-bats --filter-tags slow test/bats/               # 4 GiB tests (max-size gzip, decompression bomb under ulimit -v), local only (~9 GiB RAM)
+bats --filter-tags slow test/bats/               # 4 GiB and memory-bound tests (max-size gzip, incompressible gzip and decompression bomb under ulimit -v), local only (~9 GiB RAM)
 bats test/bats/gunzip.bats                       # one file
 bats -f 'concatenated' test/bats/                # tests whose name matches
 ./build/release/test/unittest --test-dir . "test/sql/*"   # sqllogictests

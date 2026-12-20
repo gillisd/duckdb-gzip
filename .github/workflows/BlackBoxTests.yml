@@ -33,16 +33,7 @@ jobs:
       # The submodule checkout is shallow and has no tags; the build stamps itself with the release tag, and
       # loadable.bats loads the extension into that release
       - name: Fetch the duckdb submodule's release tag
-        run: |
-          commit="$(git -C duckdb rev-parse HEAD)"
-          tag="$(git -C duckdb ls-remote --tags origin | awk -v commit="${commit}" \
-            '$1 == commit { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2; exit }')"
-          if [ -z "${tag}" ]; then
-            echo "the duckdb submodule (${commit}) is not at a release tag" >&2
-            exit 1
-          fi
-          git -C duckdb fetch --quiet --depth 1 origin "refs/tags/${tag}:refs/tags/${tag}"
-          git -C duckdb describe --tags --exact-match
+        run: scripts/fetch-duckdb-release-tag.sh
 
       - name: Install toolchain
         env:

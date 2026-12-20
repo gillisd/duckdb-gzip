@@ -9,3 +9,6 @@
 /.superpowers/
 .swp
 *.swp
+# Test and OS droppings
+/duckdb_unittest_tempdir/
+.DS_Store

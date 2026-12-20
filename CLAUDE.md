@@ -90,8 +90,15 @@ Installed as of 2026-12-20:
 
 ## Architecture
 
-- `src/gzip_codec.cpp` holds `Compress` and `Decompress`: zlib with the gzip wrapper (`MAX_WBITS + 16`), RAII `Deflater`/`Inflater`, and no DuckDB types. `Decompress` takes concatenated members and rejects anything else (missing magic, corrupt, truncated or trailing data, output over `max_output_size`) by throwing `GzipDataError`.
-- `src/gzip_functions.cpp` is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API, and maps rows onto the codec with one helper (`ExecuteBytes`: NULL in, NULL out). It caps output at the BLOB limit and rethrows codec errors as `cxx::InvalidInputException("gunzip: …")`.
+- `src/gzip_codec.cpp` is zlib with the gzip wrapper (`MAX_WBITS + 16`), RAII `Deflater`/`Inflater`, and no DuckDB types. zlib calls take 32-bit counts, so every call works on a window of at most `uInt` bytes (`Window`). Every entry point takes the caller's size limit and throws `GzipError` past it:
+  - `Compress(input, max)` grows its output from 64 KiB. It never pre-allocates `deflateBound`, which would double peak memory near the 4 GiB limit.
+  - `DecompressedSize(input, max)` validates the whole input (magic, every concatenated member, CRCs, trailing data) and counts the output into a 64 KiB scratch buffer. Oversized output is rejected without being held.
+  - `DecompressInto(input, out, size)` inflates validated input into exactly `size` bytes.
+  - Both decompression functions share `InflateMembers`, which is generic over where the output goes.
+- `src/gzip_functions.cpp` is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API.
+  - `ForEachRow` handles NULL in, NULL out, reads each row's bytes, and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`.
+  - `gunzip` sizes first, then allocates exactly that much in the result vector's heap (`GetHeap().Allocate`) and decompresses in place. There is no intermediate buffer and no copy, and the memory is DuckDB's.
+  - Both functions cap output at `MAX_BLOB_SIZE` (2^32 - 1).
 - `src/gzip_extension.cpp` is only the entrypoint.
 - `gzip(VARCHAR)` exists because VARCHAR has no implicit cast to BLOB, and the explicit `::BLOB` cast decodes `\x` escapes. Text is compressed as its raw UTF-8 bytes.
 - Exec callbacks write NULLs through `result.GetValidityMutable().SetInvalid(row)`. `Vector::SetNull` range-checks against a size the exec result does not carry.
@@ -113,7 +120,7 @@ The first build compiles all of DuckDB. Later builds are incremental.
 
 ```bash
 bats --filter-tags '!slow' test/bats/            # black-box suite (what CI runs)
-bats --filter-tags slow test/bats/               # the 4 GiB decompression-bomb test, local only (~6 GiB RAM)
+bats --filter-tags slow test/bats/               # 4 GiB tests (max-size gzip, decompression bomb under ulimit -v), local only (~9 GiB RAM)
 bats test/bats/gunzip.bats                       # one file
 bats -f 'concatenated' test/bats/                # tests whose name matches
 ./build/release/test/unittest --test-dir . "test/sql/*"   # sqllogictests
@@ -125,7 +132,7 @@ Run the sqllogictests through the `unittest` binary directly: `make test` goes t
 
 ```bash
 clang-format --dry-run --Werror src/*.cpp src/include/*.hpp
-clang-tidy -p build/release --quiet src/*.cpp
+clang-tidy -p build/release --quiet --header-filter='src/include/gzip_.*' src/*.cpp
 ```
 
 ### Black-box tests (bats + DuckDB CLI)

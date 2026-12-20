@@ -3,6 +3,7 @@
 #include "gzip_codec.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <new>
 #include <optional>
@@ -70,12 +71,12 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name) {
 			if (!codec) {
 				codec.emplace();
 			}
-			((*codec).*
-			 PROCESS)(data.Data<cxx::blob_t>()[data.SelAt(row)].view(), MAX_BLOB_SIZE, [&](std::size_t output_size) {
+			const auto allocate = [&](std::size_t output_size) {
 				size = output_size;
 				output = size <= cxx::blob_t::INLINE_LENGTH ? inlined : reinterpret_cast<char *>(heap.Allocate(size));
 				return output;
-			});
+			};
+			std::invoke(PROCESS, *codec, data.Data<cxx::blob_t>()[data.SelAt(row)].view(), MAX_BLOB_SIZE, allocate);
 		} catch (...) {
 			ThrowAsDuckDBError(function_name);
 		}

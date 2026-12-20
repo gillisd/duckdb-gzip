@@ -23,7 +23,8 @@ using Allocator = std::function<char *(std::size_t size)>;
 void Compress(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
 
 //! Decompresses `input`, one gzip member or several concatenated ones as `gzip -d` accepts them, to `allocate`.
-//! The whole input is validated before anything is allocated, so oversized output is never held.
+//! The whole input is validated, through a fixed 64 KiB buffer, before the result is allocated, so oversized output
+//! is never held.
 //! Throws GzipError for corrupt, truncated or trailing data, or output longer than `max_output_size`.
 void Decompress(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
 

@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
+#include <string>
 
 namespace duckdb {
 
@@ -39,6 +41,9 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name, C
 			});
 		} catch (const GzipError &error) {
 			throw cxx::InvalidInputException(std::string(function_name) + ": " + error.what());
+		} catch (const std::exception &error) {
+			// out of memory, or a zlib failure the codec does not expect: still say which function it came from
+			throw std::runtime_error(std::string(function_name) + ": " + error.what());
 		}
 		result.SetString(row, cxx::varchar_t(output, static_cast<uint32_t>(size)));
 	}

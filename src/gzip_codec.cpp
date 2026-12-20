@@ -205,7 +205,8 @@ void Compress(std::string_view input, std::size_t max_output_size, const Allocat
 void Decompress(std::string_view input, std::size_t max_output_size, const Allocator &allocate) {
 	// the first pass validates everything and counts the output; it keeps the first SCRATCH_SIZE bytes, and only
 	// output longer than that is inflated a second time, straight into the allocation
-	auto scratch = std::make_unique<char[]>(SCRATCH_SIZE);
+	// not value-initialised: only bytes inflate wrote are read back
+	std::unique_ptr<char[]> scratch(new char[SCRATCH_SIZE]);
 	const auto size = InflateMembers(input, max_output_size, [&](std::size_t produced) {
 		return produced < SCRATCH_SIZE ? OutputWindow {scratch.get() + produced, SCRATCH_SIZE - produced}
 		                               : OutputWindow {scratch.get(), SCRATCH_SIZE};

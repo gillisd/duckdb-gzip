@@ -7,11 +7,12 @@ set -euo pipefail
 readonly CMAKE_VERSION=4.5.2
 readonly NINJA_VERSION=1.13.2
 readonly BATS_VERSION=1.14.0
-readonly VCPKG_COMMIT=98d7375b79be7551ac3db6fbe668a08da9b1cac5
 
 os="${1:?usage: install-tools.sh linux|macos}"
 # The official DuckDB release the duckdb submodule is pinned to, for loading the built extension into
 duckdb_release="$(git -C duckdb describe --tags --exact-match)"
+# The vcpkg commit vcpkg.json pins
+vcpkg_commit="$(scripts/vcpkg-baseline.sh)"
 case "${os}-$(uname -m)" in
 linux-x86_64)
 	cmake_asset="cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
@@ -59,7 +60,7 @@ tar -xzf "bats-core-${BATS_VERSION}.tar.gz"
 "bats-core-${BATS_VERSION}/install.sh" "${tools}" > /dev/null
 
 git init --quiet vcpkg
-git -C vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg "${VCPKG_COMMIT}"
+git -C vcpkg fetch --quiet --depth 1 https://github.com/microsoft/vcpkg "${vcpkg_commit}"
 git -C vcpkg checkout --quiet FETCH_HEAD
 vcpkg/bootstrap-vcpkg.sh -disableMetrics
 

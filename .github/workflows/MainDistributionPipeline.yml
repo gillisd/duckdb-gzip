@@ -22,10 +22,22 @@ jobs:
     runs-on: ${{ github.repository_owner == 'duckdb' && 'namespace-profile-linux-slim' || 'ubuntu-slim' }}
     outputs:
       runners: ${{ steps.runners.outputs.runners }}
+      vcpkg_commit: ${{ steps.vcpkg.outputs.commit }}
     steps:
       - name: Detect runners
         id: runners
         uses: duckdb/duckdb-ci/detect-runners@main
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: |
+            vcpkg.json
+            scripts
+
+      # vcpkg.json is the one place the vcpkg commit (and with it zlib 1.4) is pinned
+      - name: Read the vcpkg commit
+        id: vcpkg
+        run: echo "commit=$(scripts/vcpkg-baseline.sh)" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build extension
@@ -40,5 +52,5 @@ jobs:
           toolchain: main
       exclude_archs: 'windows_amd64;windows_arm64;windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4;wasm_mvp;wasm_eh;wasm_threads'
       reduced_ci_mode: disabled
-      vcpkg_commit: 98d7375b79be7551ac3db6fbe668a08da9b1cac5
+      vcpkg_commit: ${{ needs.prepare.outputs.vcpkg_commit }}
       runners: ${{ needs.prepare.outputs.runners }}

@@ -55,6 +55,15 @@ bool StartsWithGzipMagic(std::string_view bytes) {
 	       static_cast<unsigned char>(bytes[1]) == 0x8b;
 }
 
+//! A piece of Compress's output: `size` bytes, left uninitialised until deflate writes them
+struct Chunk {
+	explicit Chunk(std::size_t size) : data(new char[size]), size(size) {
+	}
+
+	std::unique_ptr<char[]> data;
+	std::size_t size;
+};
+
 //! Where the next inflate output goes, and how much room is there
 struct OutputWindow {
 	char *data;
@@ -188,22 +197,22 @@ void Compressor::Compress(std::string_view input, std::size_t max_output_size, c
 
 	// the first chunk is sized to hold any small result whole; output is collected in chunks because its size is
 	// unknown until the end, and copied once into the allocation
-	std::vector<std::string> chunks;
-	auto first_chunk = std::min<std::size_t>(deflateBound(&stream, static_cast<uLong>(input.size())), CHUNK_SIZE);
+	std::vector<Chunk> chunks;
+	const auto first_chunk = std::min<std::size_t>(deflateBound_z(&stream, input.size()), CHUNK_SIZE);
 	std::size_t consumed = 0;
 	std::size_t produced = 0;
 	std::size_t chunk_used = 0;
 	int status;
 	do {
-		if (chunks.empty() || chunk_used == chunks.back().size()) {
-			chunks.emplace_back(chunks.empty() ? first_chunk : CHUNK_SIZE, '\0');
+		if (chunks.empty() || chunk_used == chunks.back().size) {
+			chunks.emplace_back(chunks.empty() ? first_chunk : CHUNK_SIZE);
 			chunk_used = 0;
 		}
 		auto &chunk = chunks.back();
 		const auto in_window = Window(input.size() - consumed);
-		const auto out_window = Window(chunk.size() - chunk_used);
+		const auto out_window = Window(chunk.size - chunk_used);
 		stream.avail_in = in_window;
-		stream.next_out = reinterpret_cast<Bytef *>(chunk.data() + chunk_used);
+		stream.next_out = reinterpret_cast<Bytef *>(chunk.data.get() + chunk_used);
 		stream.avail_out = out_window;
 
 		const bool last_input = consumed + in_window == input.size();
@@ -223,8 +232,8 @@ void Compressor::Compress(std::string_view input, std::size_t max_output_size, c
 	auto *output = allocate(produced);
 	auto remaining = produced;
 	for (const auto &chunk : chunks) {
-		const auto length = std::min(chunk.size(), remaining);
-		output = std::copy_n(chunk.data(), length, output);
+		const auto length = std::min(chunk.size, remaining);
+		output = std::copy_n(chunk.data.get(), length, output);
 		remaining -= length;
 	}
 }

@@ -31,6 +31,16 @@ setup() { load helpers; }
 	[ "$output" = "from the system" ]
 }
 
+@test "gunzip reads a gzip file that stores its original name" {
+	printf 'named file' > "$BATS_TEST_TMPDIR/named.txt"
+	gzip "$BATS_TEST_TMPDIR/named.txt"
+	# the header's FNAME flag is set, as for most .gz files on disk
+	[ "$(xxd -s 3 -l 1 -p "$BATS_TEST_TMPDIR/named.txt.gz")" = "08" ]
+	run sql "SELECT decode(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/named.txt.gz');"
+	[ "$status" -eq 0 ]
+	[ "$output" = "named file" ]
+}
+
 @test "gunzip decompresses concatenated members" {
 	{ printf 'ab' | gzip; printf 'cd' | gzip; } > "$BATS_TEST_TMPDIR/multi.gz"
 	run sql "SELECT decode(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/multi.gz');"

@@ -1,47 +1,81 @@
 # The DuckDB gzip Extension
 
-This extension adds two scalar functions to DuckDB that compress and decompress values with gzip (RFC 1952), using zlib:
+`gzip(x)` compresses a `VARCHAR` or `BLOB` into a gzip stream. `gunzip(x)` turns it back into a `BLOB`.
 
 ```sql
-SELECT gzip('hello world');              -- BLOB: a gzip stream
-SELECT decode(gunzip(gzip('hello world')));  -- 'hello world'
+SELECT gzip('hello world') AS compressed;
 ```
-
-Output from `gzip()` is an ordinary `.gz` stream: `gzip -d` and any other gzip reader can decompress it. `gunzip()` reads what `gzip` and other tools write:
+```
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                 compressed                                                 │
+│                                                    blob                                                    │
+├────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ \x1F\x8B\x08\x00\x00\x00\x00\x00\x00\xFF\xCBH\xCD\xC9\xC9W(\xCF/\xCAI\x01\x00\x85\x11J\x0D\x0B\x00\x00\x00 │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
 
 ```sql
-SELECT decode(gunzip(content)) FROM read_blob('access.log.gz');
+SELECT decode(gunzip(gzip('hello world'))) AS text;
+```
+```
+┌─────────────┐
+│    text     │
+│   varchar   │
+├─────────────┤
+│ hello world │
+└─────────────┘
 ```
 
-## Functions
+Compress a column:
 
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `gzip(data VARCHAR)` | `BLOB` | Compresses the text's UTF-8 bytes. They are used as they are, so `'\x41'` is four bytes, not `A`. |
-| `gzip(data BLOB)` | `BLOB` | Compresses the bytes. |
-| `gunzip(data BLOB)` | `BLOB` | Decompresses a gzip stream. Use `decode()` to turn text back into `VARCHAR`. |
+```sql
+CREATE TABLE logs AS SELECT range AS id, repeat('GET /index.html 200 ', 50) AS line FROM range(3);
+SELECT id, octet_length(line::BLOB) AS raw_bytes, octet_length(gzip(line)) AS gzip_bytes FROM logs;
+```
+```
+┌───────┬───────────┬────────────┐
+│  id   │ raw_bytes │ gzip_bytes │
+│ int64 │   int64   │   int64    │
+├───────┼───────────┼────────────┤
+│     0 │      1000 │         49 │
+│     1 │      1000 │         49 │
+│     2 │      1000 │         49 │
+└───────┴───────────┴────────────┘
+```
 
-Both functions return NULL for NULL input.
+Read `.gz` files:
 
-`gunzip` decompresses concatenated gzip members (`cat a.gz b.gz`) into the concatenation of their contents, as `gzip -d` does. It is strict about everything else. Each of these raises an `Invalid Input Error` naming the problem, and never returns partial output:
+```sql
+SELECT filename, decode(gunzip(content)) AS text FROM read_blob('notes.txt.gz');
+```
+```
+┌──────────────┬──────────────────────┐
+│   filename   │         text         │
+│   varchar    │       varchar        │
+├──────────────┼──────────────────────┤
+│ notes.txt.gz │ line one\nline two\n │
+└──────────────┴──────────────────────┘
+```
 
-- input that is not gzip data (`gunzip: invalid gzip data (not a gzip stream)`)
-- corrupt data or a bad CRC (`gunzip: invalid gzip data (…)`)
-- a stream that ends early (`gunzip: truncated gzip data`)
-- bytes after the last member, including zero padding (`gunzip: trailing data after gzip stream`)
+The output is a standard gzip stream that any gzip tool can read:
 
-Output larger than a BLOB can hold, 4294967295 bytes, raises an `Out of Range Error` (`gunzip: decompressed size exceeds the 4294967295-byte limit`), as DuckDB does for any string too long for its type.
+```shell
+$ duckdb -noheader -list -c "SELECT hex(gzip('hello from duckdb'))" | xxd -r -p | gzip -d
+hello from duckdb
+```
 
-`gunzip` validates the whole input before it allocates any output. A row that would decompress past the limit is rejected without being expanded in memory. `gzip` reports the same limit for its own output. Compressed size is only known at the end, so near the limit `gzip` holds up to about the input's size again in memory before it can reject the row. Like the results of DuckDB's own string functions, results are not counted against `memory_limit`: a small input can legitimately decompress to up to 4 GiB per row.
+Input that isn't valid gzip raises an error:
+
+```sql
+SELECT gunzip('not gzip'::BLOB);
+```
+```
+Invalid Input Error: gunzip: invalid gzip data (not a gzip stream)
+```
 
 ## Building
 
-The extension targets DuckDB v2.0.1 and is built with DuckDB's extension tooling. CI builds and tests it on Linux (x86-64 and arm64) and macOS (arm64).
-
-You need:
-- CMake and Ninja.
-- A C++17 compiler.
-- vcpkg at or after commit `98d7375` (the first with zlib 1.4; vcpkg's 2026.10.16 release predates it, so `git -C $VCPKG_ROOT pull` an older clone). On arm64 Linux, also set `VCPKG_FORCE_SYSTEM_BINARIES=1`.
+You need CMake, Ninja, a C++17 compiler and [vcpkg](https://github.com/microsoft/vcpkg).
 
 ```shell
 git clone --recurse-submodules https://github.com/gillisd/duckdb-gzip
@@ -50,23 +84,18 @@ export VCPKG_TOOLCHAIN_PATH=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake GEN=
 make release
 ```
 
-This produces a DuckDB shell with the extension built in, `build/release/duckdb`, and the loadable extension, `build/release/extension/gzip/gzip.duckdb_extension`. The build is stamped with the release tag of the `duckdb` submodule, v2.0.1. `make` reads that tag from the submodule. After a shallow, tagless clone, run `scripts/fetch-duckdb-release-tag.sh` first. Because of the stamp, the official v2.0.1 `duckdb` binary loads the extension when started with `-unsigned`:
+This builds `build/release/duckdb`, a DuckDB shell with the extension built in, and `build/release/extension/gzip/gzip.duckdb_extension`. Load the extension into DuckDB v2.0.1 started with `-unsigned`:
 
 ```sql
-LOAD 'path/to/gzip.duckdb_extension';
+LOAD 'build/release/extension/gzip/gzip.duckdb_extension';
 ```
 
 ## Testing
 
-The black-box tests need bats-core 1.14 or later, `xxd` and `gzip`.
-
 ```shell
-bats --filter-tags '!slow' test/bats/                      # black-box tests (bats-core); loadable.bats needs the
-                                                           # official v2.0.1 `duckdb` on PATH (or DUCKDB_RELEASE=path)
+bats --filter-tags '!slow' test/bats/                      # black-box tests (bats-core)
 ./build/release/test/unittest --test-dir . "test/sql/*"    # sqllogictests
 ```
-
-The tests tagged `slow` (`bats --filter-tags slow test/bats/`) check behaviour at the 4 GiB BLOB limit and need about 9 GiB of memory.
 
 ## License
 

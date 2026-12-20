@@ -1,0 +1,64 @@
+# The DuckDB gzip Extension
+
+This extension adds two scalar functions to DuckDB that compress and decompress values with gzip (RFC 1952), using zlib:
+
+```sql
+SELECT gzip('hello world');              -- BLOB: a gzip stream
+SELECT decode(gunzip(gzip('hello world')));  -- 'hello world'
+```
+
+Output from `gzip()` is an ordinary `.gz` stream: `gzip -d` and any other gzip reader can decompress it. `gunzip()` reads what `gzip` and other tools write:
+
+```sql
+SELECT decode(gunzip(content)) FROM read_blob('access.log.gz');
+```
+
+## Functions
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `gzip(data VARCHAR)` | `BLOB` | Compresses the text's UTF-8 bytes. They are used as they are, so `'\x41'` is four bytes, not `A`. |
+| `gzip(data BLOB)` | `BLOB` | Compresses the bytes. |
+| `gunzip(data BLOB)` | `BLOB` | Decompresses a gzip stream. Use `decode()` to turn text back into `VARCHAR`. |
+
+Both functions return NULL for NULL input.
+
+`gunzip` decompresses concatenated gzip members (`cat a.gz b.gz`) into the concatenation of their contents, as `gzip -d` does. It is strict about everything else. Each of these raises an `Invalid Input Error` naming the problem, and never returns partial output:
+
+- input that is not gzip data (`gunzip: invalid gzip data (not a gzip stream)`)
+- corrupt data or a bad CRC (`gunzip: invalid gzip data (…)`)
+- a stream that ends early (`gunzip: truncated gzip data`)
+- bytes after the last member, including zero padding (`gunzip: trailing data after gzip stream`)
+- output larger than a BLOB can hold, 4294967295 bytes (`gunzip: decompressed size exceeds the 4294967295-byte limit`)
+
+`gunzip` validates the whole input before it allocates any output. A row that would decompress past the limit is rejected without being expanded in memory. `gzip` reports the same limit for its own output.
+
+## Building
+
+The extension targets DuckDB v2.0.1 and is built with DuckDB's extension tooling. You need CMake, Ninja, a C++17 compiler and vcpkg (for zlib 1.4):
+
+```shell
+git clone --recurse-submodules https://github.com/gillisd/duckdb-gzip
+cd duckdb-gzip
+export VCPKG_TOOLCHAIN_PATH=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake GEN=ninja
+make release
+```
+
+This produces a DuckDB shell with the extension built in, `build/release/duckdb`, and the loadable extension, `build/release/extension/gzip/gzip.duckdb_extension`. To use the loadable extension in a DuckDB v2.0.1 shell started with `-unsigned`:
+
+```sql
+LOAD 'path/to/gzip.duckdb_extension';
+```
+
+## Testing
+
+```shell
+bats --filter-tags '!slow' test/bats/                      # black-box tests against the built shell (bats-core)
+./build/release/test/unittest --test-dir . "test/sql/*"    # sqllogictests
+```
+
+The tests tagged `slow` (`bats --filter-tags slow test/bats/`) check behaviour at the 4 GiB BLOB limit and need about 9 GiB of memory.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

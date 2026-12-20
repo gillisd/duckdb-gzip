@@ -6,7 +6,6 @@
 #include <functional>
 #include <limits>
 #include <new>
-#include <optional>
 #include <string>
 
 namespace duckdb {
@@ -48,16 +47,25 @@ enum class ErrorCode : int {
 	}
 }
 
-//! Runs `CODEC::*PROCESS` over every row, writing each result straight into the result vector's heap. NULL in, NULL
-//! out. VARCHAR rows are read as their raw UTF-8 bytes. One codec, and so one zlib stream, serves every row of the
-//! call; it is created at the first non-NULL row.
+//! Creates the codec, and with it the zlib stream, that one execution thread reuses for every row it processes
+template <class CODEC>
+void Initialize(cxx::ScalarFunction::InitInput &input, const char *function_name) {
+	try {
+		input.SetInitData<CODEC>();
+	} catch (...) {
+		ThrowAsDuckDBError(function_name);
+	}
+}
+
+//! Runs `CODEC::*PROCESS` over every row with the thread's codec, writing each result straight into the result
+//! vector's heap. NULL in, NULL out. VARCHAR rows are read as their raw UTF-8 bytes.
 template <class CODEC, void (CODEC::*PROCESS)(std::string_view, std::size_t, const Allocator &)>
 void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name) {
 	const auto data = input.GetArg(0).GetView();
 	auto result = input.GetResult();
 	auto validity = result.GetValidityMutable();
 	auto heap = result.GetHeap();
-	std::optional<CODEC> codec;
+	auto &codec = input.GetInitData<CODEC>();
 	for (cxx::idx_t row = 0; row < input.GetRowCount(); row++) {
 		if (!data.IsValid(row)) {
 			validity.SetInvalid(row);
@@ -68,15 +76,12 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name) {
 		char *output = nullptr;
 		std::size_t size = 0;
 		try {
-			if (!codec) {
-				codec.emplace();
-			}
 			const auto allocate = [&](std::size_t output_size) {
 				size = output_size;
 				output = size <= cxx::blob_t::INLINE_LENGTH ? inlined : reinterpret_cast<char *>(heap.Allocate(size));
 				return output;
 			};
-			std::invoke(PROCESS, *codec, data.Data<cxx::blob_t>()[data.SelAt(row)].view(), MAX_BLOB_SIZE, allocate);
+			std::invoke(PROCESS, codec, data.Data<cxx::blob_t>()[data.SelAt(row)].view(), MAX_BLOB_SIZE, allocate);
 		} catch (...) {
 			ThrowAsDuckDBError(function_name);
 		}
@@ -84,8 +89,16 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name) {
 	}
 }
 
+void GzipInit(cxx::ScalarFunction::InitInput &input) {
+	Initialize<Compressor>(input, "gzip");
+}
+
 void GzipExec(cxx::ScalarFunction::ExecInput &input) {
 	Execute<Compressor, &Compressor::Compress>(input, "gzip");
+}
+
+void GunzipInit(cxx::ScalarFunction::InitInput &input) {
+	Initialize<Decompressor>(input, "gunzip");
 }
 
 void GunzipExec(cxx::ScalarFunction::ExecInput &input) {
@@ -100,7 +113,7 @@ void GzipFunctions::Register(cxx::Extension &extension, cxx::Context &context) {
 
 	// VARCHAR has no implicit cast to BLOB, and the explicit one decodes \x escapes, so text gets its own overload
 	auto gzip_string = cxx::ScalarFunction::Create(factory);
-	gzip_string.SetName("gzip").SetExecCallback(GzipExec);
+	gzip_string.SetName("gzip").SetInitCallback(GzipInit).SetExecCallback(GzipExec);
 	gzip_string.GetSignature()
 	    .AddParameter("data", factory.CreateType(cxx::LogicalTypeId::VARCHAR))
 	    .SetReturnType(blob);
@@ -111,7 +124,7 @@ void GzipFunctions::Register(cxx::Extension &extension, cxx::Context &context) {
 	extension.Register(gzip_string);
 
 	auto gzip_blob = cxx::ScalarFunction::Create(factory);
-	gzip_blob.SetName("gzip").SetExecCallback(GzipExec);
+	gzip_blob.SetName("gzip").SetInitCallback(GzipInit).SetExecCallback(GzipExec);
 	gzip_blob.GetSignature().AddParameter("data", blob).SetReturnType(blob);
 	gzip_blob.GetDocs()
 	    .SetDescription("Compresses `data` into a gzip stream (RFC 1952).")
@@ -120,7 +133,7 @@ void GzipFunctions::Register(cxx::Extension &extension, cxx::Context &context) {
 	extension.Register(gzip_blob);
 
 	auto gunzip = cxx::ScalarFunction::Create(factory);
-	gunzip.SetName("gunzip").SetExecCallback(GunzipExec);
+	gunzip.SetName("gunzip").SetInitCallback(GunzipInit).SetExecCallback(GunzipExec);
 	gunzip.GetSignature().AddParameter("data", blob).SetReturnType(blob);
 	gunzip.GetDocs()
 	    .SetDescription("Decompresses the gzip stream `data`, which may hold several concatenated members.")

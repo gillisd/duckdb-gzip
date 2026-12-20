@@ -122,8 +122,7 @@ void GzipFunctions::Register(cxx::Extension &extension, cxx::Context &context) {
 	gunzip.SetName("gunzip").SetExecCallback(GunzipExec);
 	gunzip.GetSignature().AddParameter("data", blob).SetReturnType(blob);
 	gunzip.GetDocs()
-	    .SetDescription("Decompresses the gzip stream `data`, which may hold several concatenated members. Corrupt, "
-		                "truncated or trailing data is an error.")
+	    .SetDescription("Decompresses the gzip stream `data`, which may hold several concatenated members.")
 	    .AddExample("", "decode(gunzip(gzip('hello world')))")
 	    .AddCategory("blob");
 	extension.Register(gunzip);

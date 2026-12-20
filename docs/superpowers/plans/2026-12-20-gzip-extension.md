@@ -1,5 +1,7 @@
 # gzip/gunzip DuckDB Extension Implementation Plan
 
+> **Executed.** This is the plan as written before the work began. Later decisions changed some of it: Wasm is built, zero padding after the last member is ignored, and CI builds every community platform. `CLAUDE.md` and the code describe the extension as it is.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A DuckDB v2.0.1 extension `gzip` with two scalar functions: `gzip(VARCHAR|BLOB) -> BLOB` (RFC 1952) and `gunzip(BLOB) -> BLOB`. Black-box tests are bats driving the DuckDB CLI.

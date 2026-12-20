@@ -49,56 +49,6 @@ uInt Window(std::size_t remaining) {
 	return static_cast<uInt>(std::min<std::size_t>(remaining, std::numeric_limits<uInt>::max()));
 }
 
-//! Owns a deflate stream for the duration of one compression
-class Deflater {
-public:
-	Deflater() {
-		auto status = deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GZIP_WINDOW_BITS, DEFAULT_MEM_LEVEL,
-		                           Z_DEFAULT_STRATEGY);
-		if (status != Z_OK) {
-			ThrowZlibError(stream, status);
-		}
-		// zlib writes the build host's OS into the header by default; "unknown" keeps output identical everywhere
-		header.os = UNKNOWN_OS;
-		status = deflateSetHeader(&stream, &header);
-		if (status != Z_OK) {
-			deflateEnd(&stream);
-			ThrowZlibError(stream, status);
-		}
-	}
-	~Deflater() {
-		deflateEnd(&stream);
-	}
-	Deflater(const Deflater &) = delete;
-	Deflater &operator=(const Deflater &) = delete;
-
-public:
-	z_stream stream {};
-
-private:
-	//! The gzip header fields: all zero (no name, no mtime) but the OS. zlib reads it while writing the header.
-	gz_header header {};
-};
-
-//! Owns an inflate stream for the duration of one decompression
-class Inflater {
-public:
-	Inflater() {
-		auto status = inflateInit2(&stream, GZIP_WINDOW_BITS);
-		if (status != Z_OK) {
-			ThrowZlibError(stream, status);
-		}
-	}
-	~Inflater() {
-		inflateEnd(&stream);
-	}
-	Inflater(const Inflater &) = delete;
-	Inflater &operator=(const Inflater &) = delete;
-
-public:
-	z_stream stream {};
-};
-
 //! Whether `bytes` start with the two magic bytes of a gzip member
 bool StartsWithGzipMagic(std::string_view bytes) {
 	return bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0x1f &&
@@ -111,15 +61,15 @@ struct OutputWindow {
 	std::size_t size;
 };
 
-//! Inflates every gzip member of `input` in turn and returns how many bytes they produce. Before each zlib call,
-//! `next_output(produced)` returns where the next output goes and how much room is there.
+//! Inflates every gzip member of `input` in turn on `stream` and returns how many bytes they produce. Before each
+//! zlib call, `next_output(produced)` returns where the next output goes and how much room is there.
 template <class NEXT_OUTPUT>
-std::size_t InflateMembers(std::string_view input, std::size_t max_output_size, NEXT_OUTPUT &&next_output) {
+std::size_t InflateMembers(z_stream &stream, std::string_view input, std::size_t max_output_size,
+                           NEXT_OUTPUT &&next_output) {
 	if (!StartsWithGzipMagic(input)) {
 		throw GzipError("invalid gzip data (not a gzip stream)");
 	}
-	Inflater inflater;
-	auto &stream = inflater.stream;
+	inflateReset(&stream);
 	stream.next_in = reinterpret_cast<const Bytef *>(input.data());
 
 	std::size_t consumed = 0;
@@ -164,9 +114,71 @@ std::size_t InflateMembers(std::string_view input, std::size_t max_output_size, 
 
 } // namespace
 
-void Compress(std::string_view input, std::size_t max_output_size, const Allocator &allocate) {
-	Deflater deflater;
-	auto &stream = deflater.stream;
+//! Owns the deflate stream a Compressor reuses for every value
+class Compressor::Deflater {
+public:
+	Deflater() {
+		auto status = deflateInit2(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, GZIP_WINDOW_BITS, DEFAULT_MEM_LEVEL,
+		                           Z_DEFAULT_STRATEGY);
+		if (status != Z_OK) {
+			ThrowZlibError(stream, status);
+		}
+		// zlib writes the build host's OS into the header by default; "unknown" keeps output identical everywhere
+		header.os = UNKNOWN_OS;
+	}
+	~Deflater() {
+		deflateEnd(&stream);
+	}
+	Deflater(const Deflater &) = delete;
+	Deflater &operator=(const Deflater &) = delete;
+
+public:
+	//! Starts a new gzip member. deflateReset drops the custom header, so it is set again every time.
+	void Reset() {
+		auto status = deflateReset(&stream);
+		if (status == Z_OK) {
+			status = deflateSetHeader(&stream, &header);
+		}
+		if (status != Z_OK) {
+			ThrowZlibError(stream, status);
+		}
+	}
+
+public:
+	z_stream stream {};
+
+private:
+	//! The gzip header fields: all zero (no name, no mtime) but the OS. zlib reads it while writing each header.
+	gz_header header {};
+};
+
+//! Owns the inflate stream a Decompressor reuses for every value
+class Decompressor::Inflater {
+public:
+	Inflater() {
+		auto status = inflateInit2(&stream, GZIP_WINDOW_BITS);
+		if (status != Z_OK) {
+			ThrowZlibError(stream, status);
+		}
+	}
+	~Inflater() {
+		inflateEnd(&stream);
+	}
+	Inflater(const Inflater &) = delete;
+	Inflater &operator=(const Inflater &) = delete;
+
+public:
+	z_stream stream {};
+};
+
+Compressor::Compressor() : deflater(std::make_unique<Deflater>()) {
+}
+
+Compressor::~Compressor() = default;
+
+void Compressor::Compress(std::string_view input, std::size_t max_output_size, const Allocator &allocate) {
+	deflater->Reset();
+	auto &stream = deflater->stream;
 	stream.next_in = reinterpret_cast<const Bytef *>(input.data());
 
 	// the first chunk is sized to hold any small result whole; output is collected in chunks because its size is
@@ -211,12 +223,17 @@ void Compress(std::string_view input, std::size_t max_output_size, const Allocat
 	}
 }
 
-void Decompress(std::string_view input, std::size_t max_output_size, const Allocator &allocate) {
+// the scratch buffer is not value-initialised: only bytes inflate wrote are read back
+Decompressor::Decompressor() : inflater(std::make_unique<Inflater>()), scratch(new char[SCRATCH_SIZE]) {
+}
+
+Decompressor::~Decompressor() = default;
+
+void Decompressor::Decompress(std::string_view input, std::size_t max_output_size, const Allocator &allocate) {
 	// the first pass validates everything and counts the output; it keeps the first SCRATCH_SIZE bytes, and only
 	// output longer than that is inflated a second time, straight into the allocation
-	// not value-initialised: only bytes inflate wrote are read back
-	std::unique_ptr<char[]> scratch(new char[SCRATCH_SIZE]);
-	const auto size = InflateMembers(input, max_output_size, [&](std::size_t produced) {
+	auto &stream = inflater->stream;
+	const auto size = InflateMembers(stream, input, max_output_size, [&](std::size_t produced) {
 		return produced < SCRATCH_SIZE ? OutputWindow {scratch.get() + produced, SCRATCH_SIZE - produced}
 		                               : OutputWindow {scratch.get(), SCRATCH_SIZE};
 	});
@@ -227,7 +244,7 @@ void Decompress(std::string_view input, std::size_t max_output_size, const Alloc
 		return;
 	}
 	const auto second_pass = InflateMembers(
-	    input, size, [&](std::size_t produced) { return OutputWindow {output + produced, size - produced}; });
+	    stream, input, size, [&](std::size_t produced) { return OutputWindow {output + produced, size - produced}; });
 	if (second_pass != size) {
 		throw std::logic_error("the second inflate pass disagrees with the first");
 	}

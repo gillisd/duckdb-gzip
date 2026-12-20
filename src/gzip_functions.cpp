@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <new>
+#include <optional>
 #include <string>
 
 namespace duckdb {
@@ -25,16 +26,37 @@ enum class ErrorCode : int {
 	INTERNAL = 8001,
 };
 
-//! One direction of the codec: Compress or Decompress
-using Codec = void (*)(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
+//! Rethrows the exception being handled as the DuckDB error a user should see, prefixed with the function's name
+[[noreturn]] void ThrowAsDuckDBError(const char *function_name) {
+	const auto prefix = std::string(function_name) + ": ";
+	try {
+		throw;
+	} catch (const GzipSizeLimitError &error) {
+		// as DuckDB reports a string too long for its type
+		throw cxx::Exception(static_cast<int>(ErrorCode::OUT_OF_RANGE), prefix + error.what());
+	} catch (const GzipError &error) {
+		throw cxx::InvalidInputException(prefix + error.what());
+	} catch (const cxx::Exception &) {
+		// DuckDB's own errors, such as running out of memory in the result heap, keep their type
+		throw;
+	} catch (const std::bad_alloc &error) {
+		throw cxx::Exception(static_cast<int>(ErrorCode::OUT_OF_MEMORY), prefix + error.what());
+	} catch (const std::exception &error) {
+		// a zlib failure the codec does not expect
+		throw cxx::Exception(static_cast<int>(ErrorCode::INTERNAL), prefix + error.what());
+	}
+}
 
-//! Runs `codec` over every row, writing each result straight into the result vector's heap. NULL in, NULL out.
-//! VARCHAR rows are read as their raw UTF-8 bytes. Codec errors fail the query, prefixed with the function's name.
-void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name, Codec codec) {
+//! Runs `CODEC::*PROCESS` over every row, writing each result straight into the result vector's heap. NULL in, NULL
+//! out. VARCHAR rows are read as their raw UTF-8 bytes. One codec, and so one zlib stream, serves every row of the
+//! call; it is created at the first non-NULL row.
+template <class CODEC, void (CODEC::*PROCESS)(std::string_view, std::size_t, const Allocator &)>
+void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name) {
 	const auto data = input.GetArg(0).GetView();
 	auto result = input.GetResult();
 	auto validity = result.GetValidityMutable();
 	auto heap = result.GetHeap();
+	std::optional<CODEC> codec;
 	for (cxx::idx_t row = 0; row < input.GetRowCount(); row++) {
 		if (!data.IsValid(row)) {
 			validity.SetInvalid(row);
@@ -45,38 +67,28 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name, C
 		char *output = nullptr;
 		std::size_t size = 0;
 		try {
-			codec(data.Data<cxx::blob_t>()[data.SelAt(row)].view(), MAX_BLOB_SIZE, [&](std::size_t output_size) {
+			if (!codec) {
+				codec.emplace();
+			}
+			((*codec).*
+			 PROCESS)(data.Data<cxx::blob_t>()[data.SelAt(row)].view(), MAX_BLOB_SIZE, [&](std::size_t output_size) {
 				size = output_size;
 				output = size <= cxx::blob_t::INLINE_LENGTH ? inlined : reinterpret_cast<char *>(heap.Allocate(size));
 				return output;
 			});
-		} catch (const GzipSizeLimitError &error) {
-			// as DuckDB reports a string too long for its type
-			throw cxx::Exception(static_cast<int>(ErrorCode::OUT_OF_RANGE),
-			                     std::string(function_name) + ": " + error.what());
-		} catch (const GzipError &error) {
-			throw cxx::InvalidInputException(std::string(function_name) + ": " + error.what());
-		} catch (const cxx::Exception &) {
-			// DuckDB's own errors, such as running out of memory in the result heap, keep their type
-			throw;
-		} catch (const std::bad_alloc &error) {
-			throw cxx::Exception(static_cast<int>(ErrorCode::OUT_OF_MEMORY),
-			                     std::string(function_name) + ": " + error.what());
-		} catch (const std::exception &error) {
-			// a zlib failure the codec does not expect
-			throw cxx::Exception(static_cast<int>(ErrorCode::INTERNAL),
-			                     std::string(function_name) + ": " + error.what());
+		} catch (...) {
+			ThrowAsDuckDBError(function_name);
 		}
 		result.SetString(row, cxx::varchar_t(output, static_cast<uint32_t>(size)));
 	}
 }
 
 void GzipExec(cxx::ScalarFunction::ExecInput &input) {
-	Execute(input, "gzip", Compress);
+	Execute<Compressor, &Compressor::Compress>(input, "gzip");
 }
 
 void GunzipExec(cxx::ScalarFunction::ExecInput &input) {
-	Execute(input, "gunzip", Decompress);
+	Execute<Decompressor, &Decompressor::Decompress>(input, "gunzip");
 }
 
 } // namespace

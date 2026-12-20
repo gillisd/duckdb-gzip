@@ -108,3 +108,9 @@ SELECT count(*) FROM duckdb_functions()
 WHERE function_name IN ('gzip', 'gunzip') AND description IS NOT NULL AND len(examples) > 0 AND len(categories) > 0
 ----
 3
+
+# every row of a vector gets the same fixed header (OS 255 is header byte 9), not just the first
+query I
+SELECT bool_and(substr(hex(gzip(i::VARCHAR)), 19, 2) = 'FF') FROM range(5000) t(i)
+----
+true

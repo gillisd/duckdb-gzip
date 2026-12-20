@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 
@@ -24,16 +25,45 @@ public:
 //! Where the codec writes its result: called once with the result's exact size, returns room for that many bytes
 using Allocator = std::function<char *(std::size_t size)>;
 
-//! Compresses `input` into a single gzip member (RFC 1952) at zlib's default level, written to `allocate`.
-//! Throws GzipSizeLimitError when the compressed form is longer than `max_output_size`.
-void Compress(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
+//! Compresses values into gzip members (RFC 1952) at zlib's default level, reusing one zlib stream for all of them
+class Compressor {
+public:
+	Compressor();
+	~Compressor();
+	Compressor(const Compressor &) = delete;
+	Compressor &operator=(const Compressor &) = delete;
 
-//! Decompresses `input`, one gzip member or several concatenated ones as `gzip -d` accepts them, to `allocate`.
-//! The whole input is validated, through a fixed 64 KiB buffer, before the result is allocated, so oversized output
-//! is never held.
-//! Throws GzipError for corrupt, truncated or trailing data, and GzipSizeLimitError for output longer than
-//! `max_output_size`.
-void Decompress(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
+public:
+	//! Compresses `input` into a single gzip member, written to `allocate`.
+	//! Throws GzipSizeLimitError when the compressed form is longer than `max_output_size`.
+	void Compress(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
+
+private:
+	class Deflater;
+	std::unique_ptr<Deflater> deflater;
+};
+
+//! Decompresses gzip streams, reusing one zlib stream and scratch buffer for all of them
+class Decompressor {
+public:
+	Decompressor();
+	~Decompressor();
+	Decompressor(const Decompressor &) = delete;
+	Decompressor &operator=(const Decompressor &) = delete;
+
+public:
+	//! Decompresses `input`, one gzip member or several concatenated ones as `gzip -d` accepts them, to `allocate`.
+	//! The whole input is validated, through a fixed 64 KiB buffer, before the result is allocated, so oversized output
+	//! is never held.
+	//! Throws GzipError for corrupt, truncated or trailing data, and GzipSizeLimitError for output longer than
+	//! `max_output_size`.
+	void Decompress(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
+
+private:
+	class Inflater;
+	std::unique_ptr<Inflater> inflater;
+	std::unique_ptr<char[]> scratch;
+};
 
 } // namespace gzip
 

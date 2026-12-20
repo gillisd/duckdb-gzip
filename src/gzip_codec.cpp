@@ -7,6 +7,8 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <string>
+#include <vector>
 
 namespace duckdb {
 
@@ -18,8 +20,10 @@ namespace {
 constexpr int GZIP_WINDOW_BITS = MAX_WBITS + 16;
 //! zlib's default deflate memory level
 constexpr int DEFAULT_MEM_LEVEL = 8;
-//! The size of the scratch buffer DecompressedSize inflates into, and of Compress's first output buffer
-constexpr std::size_t BUFFER_SIZE = std::size_t {64} * 1024;
+//! Decompress's scratch buffer: output that fits is copied out of it instead of being inflated a second time
+constexpr std::size_t SCRATCH_SIZE = std::size_t {64} * 1024;
+//! The size of the pieces Compress collects output in, past the first
+constexpr std::size_t CHUNK_SIZE = std::size_t {1024} * 1024;
 
 //! zlib's explanation of a failed call
 std::string ZlibMessage(const z_stream &stream, int status) {
@@ -151,23 +155,29 @@ std::size_t InflateMembers(std::string_view input, std::size_t max_output_size, 
 
 } // namespace
 
-std::string Compress(std::string_view input, std::size_t max_output_size) {
+void Compress(std::string_view input, std::size_t max_output_size, const Allocator &allocate) {
 	Deflater deflater;
 	auto &stream = deflater.stream;
 	stream.next_in = reinterpret_cast<const Bytef *>(input.data());
 
-	std::string output;
+	// the first chunk is sized to hold any small result whole; output is collected in chunks because its size is
+	// unknown until the end, and copied once into the allocation
+	std::vector<std::string> chunks;
+	auto first_chunk = std::min<std::size_t>(deflateBound(&stream, static_cast<uLong>(input.size())), CHUNK_SIZE);
 	std::size_t consumed = 0;
 	std::size_t produced = 0;
+	std::size_t chunk_used = 0;
 	int status;
 	do {
-		if (produced == output.size()) {
-			output.resize(std::max(output.size() * 2, BUFFER_SIZE));
+		if (chunks.empty() || chunk_used == chunks.back().size()) {
+			chunks.emplace_back(chunks.empty() ? first_chunk : CHUNK_SIZE, '\0');
+			chunk_used = 0;
 		}
+		auto &chunk = chunks.back();
 		const auto in_window = Window(input.size() - consumed);
-		const auto out_window = Window(output.size() - produced);
+		const auto out_window = Window(chunk.size() - chunk_used);
 		stream.avail_in = in_window;
-		stream.next_out = reinterpret_cast<Bytef *>(output.data() + produced);
+		stream.next_out = reinterpret_cast<Bytef *>(chunk.data() + chunk_used);
 		stream.avail_out = out_window;
 
 		const bool last_input = consumed + in_window == input.size();
@@ -176,25 +186,41 @@ std::string Compress(std::string_view input, std::size_t max_output_size) {
 			ThrowZlibError(stream, status);
 		}
 		consumed += in_window - stream.avail_in;
+		chunk_used += out_window - stream.avail_out;
 		produced += out_window - stream.avail_out;
 		if (produced > max_output_size) {
 			ThrowSizeLimitExceeded("compressed", max_output_size);
 		}
 	} while (status != Z_STREAM_END);
 
-	output.resize(produced);
-	return output;
+	auto *output = allocate(produced);
+	auto remaining = produced;
+	for (const auto &chunk : chunks) {
+		const auto length = std::min(chunk.size(), remaining);
+		output = std::copy_n(chunk.data(), length, output);
+		remaining -= length;
+	}
 }
 
-std::size_t DecompressedSize(std::string_view input, std::size_t max_output_size) {
-	auto scratch = std::make_unique<char[]>(BUFFER_SIZE);
-	return InflateMembers(input, max_output_size,
-	                      [&](std::size_t) { return OutputWindow {scratch.get(), BUFFER_SIZE}; });
-}
+void Decompress(std::string_view input, std::size_t max_output_size, const Allocator &allocate) {
+	// the first pass validates everything and counts the output; it keeps the first SCRATCH_SIZE bytes, and only
+	// output longer than that is inflated a second time, straight into the allocation
+	auto scratch = std::make_unique<char[]>(SCRATCH_SIZE);
+	const auto size = InflateMembers(input, max_output_size, [&](std::size_t produced) {
+		return produced < SCRATCH_SIZE ? OutputWindow {scratch.get() + produced, SCRATCH_SIZE - produced}
+		                               : OutputWindow {scratch.get(), SCRATCH_SIZE};
+	});
 
-void DecompressInto(std::string_view input, char *output, std::size_t output_size) {
-	InflateMembers(input, output_size,
-	               [&](std::size_t produced) { return OutputWindow {output + produced, output_size - produced}; });
+	auto *output = allocate(size);
+	if (size <= SCRATCH_SIZE) {
+		std::copy_n(scratch.get(), size, output);
+		return;
+	}
+	const auto second_pass = InflateMembers(
+	    input, size, [&](std::size_t produced) { return OutputWindow {output + produced, size - produced}; });
+	if (second_pass != size) {
+		throw std::logic_error("gzip: the second inflate pass disagrees with the first");
+	}
 }
 
 } // namespace gzip

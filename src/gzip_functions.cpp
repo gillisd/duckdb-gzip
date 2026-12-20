@@ -14,45 +14,42 @@ namespace {
 //! The longest value a BLOB holds: its length is stored in 32 bits
 constexpr cxx::idx_t MAX_BLOB_SIZE = std::numeric_limits<uint32_t>::max();
 
-//! Runs `write(row, bytes)` for every non-NULL row and marks NULL rows NULL in the result.
+//! One direction of the codec: Compress or Decompress
+using Codec = void (*)(std::string_view input, std::size_t max_output_size, const Allocator &allocate);
+
+//! Runs `codec` over every row, writing each result straight into the result vector's heap. NULL in, NULL out.
 //! VARCHAR rows are read as their raw UTF-8 bytes. Codec errors fail the query, prefixed with the function's name.
-template <class WRITE>
-void ForEachRow(cxx::ScalarFunction::ExecInput &input, const char *function_name, WRITE &&write) {
+void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name, Codec codec) {
 	const auto data = input.GetArg(0).GetView();
 	auto result = input.GetResult();
 	auto validity = result.GetValidityMutable();
+	auto heap = result.GetHeap();
 	for (cxx::idx_t row = 0; row < input.GetRowCount(); row++) {
 		if (!data.IsValid(row)) {
 			validity.SetInvalid(row);
 			continue;
 		}
+		char *output = nullptr;
+		std::size_t size = 0;
 		try {
-			write(result, row, data.Data<cxx::blob_t>()[data.SelAt(row)].view());
+			codec(data.Data<cxx::blob_t>()[data.SelAt(row)].view(), MAX_BLOB_SIZE, [&](std::size_t output_size) {
+				size = output_size;
+				output = size == 0 ? nullptr : reinterpret_cast<char *>(heap.Allocate(size));
+				return output;
+			});
 		} catch (const GzipError &error) {
 			throw cxx::InvalidInputException(std::string(function_name) + ": " + error.what());
 		}
+		result.SetString(row, cxx::varchar_t(output, static_cast<uint32_t>(size)));
 	}
 }
 
 void GzipExec(cxx::ScalarFunction::ExecInput &input) {
-	ForEachRow(input, "gzip", [](cxx::Vector &result, cxx::idx_t row, std::string_view bytes) {
-		result.AssignString(row, Compress(bytes, MAX_BLOB_SIZE));
-	});
+	Execute(input, "gzip", Compress);
 }
 
-//! Decompresses in two passes: the first validates and sizes the output with a fixed buffer, so the second writes
-//! straight into exactly that much of the result's heap, and oversized output is never held.
 void GunzipExec(cxx::ScalarFunction::ExecInput &input) {
-	ForEachRow(input, "gunzip", [](cxx::Vector &result, cxx::idx_t row, std::string_view bytes) {
-		const auto size = DecompressedSize(bytes, MAX_BLOB_SIZE);
-		if (size == 0) {
-			result.AssignString(row, {});
-			return;
-		}
-		auto *target = reinterpret_cast<char *>(result.GetHeap().Allocate(size));
-		DecompressInto(bytes, target, size);
-		result.SetString(row, cxx::varchar_t(target, static_cast<uint32_t>(size)));
-	});
+	Execute(input, "gunzip", Decompress);
 }
 
 } // namespace

@@ -68,3 +68,11 @@ system_gunzip() {
 	system_gunzip "SELECT hex(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/max.bin');" | wc -c > "$BATS_TEST_TMPDIR/size"
 	[ "$(tr -d ' ' < "$BATS_TEST_TMPDIR/size")" = "4294967295" ]
 }
+
+# bats test_tags=slow
+@test "gzip of incompressible input holds little beyond its input and result" {
+	head -c 536870912 /dev/urandom > "$BATS_TEST_TMPDIR/random.bin"
+	run bash -c "ulimit -v 3200000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SET threads = 1; SELECT octet_length(gzip(content)) > 536870912 FROM read_blob('$BATS_TEST_TMPDIR/random.bin');\""
+	[ "$status" -eq 0 ]
+	[ "$output" = "true" ]
+}

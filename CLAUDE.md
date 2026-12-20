@@ -101,7 +101,7 @@ Installed as of 2026-12-20:
   - **`Decompress`** runs `InflateMembers` twice at most. The first pass validates everything (magic, every concatenated member, CRCs, trailing data, the limit) and counts the output into a 64 KiB scratch buffer that keeps the first 64 KiB. Output that fits is copied out of the scratch buffer. Longer output is inflated a second time, straight into the allocation. Oversized output is rejected without being held.
 - **`src/gzip_functions.cpp`** is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API.
   - Both exec callbacks are `Execute(input, name, codec)`. It handles NULL in, NULL out, reads each row's bytes, and passes an allocator backed by the result vector's string heap (`GetHeap().Allocate`).
-  - It places each result with `SetString`, with no further copy (results of 12 bytes or less are stored inline by `varchar_t`), and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`. Its other catches:
+  - It places each result with `SetString`, with no further copy. Results of 12 bytes or less are written to a stack buffer instead of the heap, because `varchar_t` stores them inside the vector element. It also gives every overload a description, example and category through `GetDocs()`, shown by `duckdb_functions()`. It rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`. Its other catches:
     - `GzipSizeLimitError`, a `GzipError` subclass for output over the limit, is caught first and becomes code 2003, an Out of Range Error, as DuckDB reports a string too long for its type.
     - `cxx::Exception`, DuckDB's own errors such as running out of memory in the result heap, is rethrown unchanged so it keeps its type. Catch it before `std::exception`: it derives from `std::runtime_error`.
     - The codec's own failures get their DuckDB error class from a V2 C API error code, as duckdb-avro does (`ErrorCode`, then `cxx::Exception(code, message)`): the C++ API has exception subclasses only for invalid input and interrupts.
@@ -154,7 +154,8 @@ The primary tests live in `test/bats/`. `helpers.bash` provides `sql "<query>"`,
 
 - The fixture table `fixture(id, txt VARCHAR, bin BLOB)` covers empty values, NULL, multibyte UTF-8, literal `\x` text, raw binary bytes, and large repetitive and less compressible values. Assert inside DuckDB, e.g. `SELECT bool_and(gunzip(gzip(bin)) = bin) FROM fixture`. For text, compare `decode(gunzip(gzip(txt))) = txt`.
 - Interop: `gzip.bats` pipes `hex(gzip(…))` through `xxd -r -p | gzip -dc` (the `system_gunzip` helper fails when the query fails). `gunzip.bats` reads files made by the system `gzip` with `read_blob`.
-- Error tests assert the exit status and the `Invalid Input Error: gunzip: …` message.
+- Error tests assert the exit status, and the error class and message, e.g. `Invalid Input Error: gunzip: truncated gzip data` or `Out of Range Error: gzip: compressed size exceeds …`.
+- The slow memory tests call `require_memory_limits` (skips off Linux, where `ulimit -v` is unenforced) and `sql_with_memory_limit KiB "<query>"`. Their limits were calibrated on this aarch64 machine.
 - `loadable.bats` loads `build/release/extension/gzip/gzip.duckdb_extension` into the official release binary (`$DUCKDB_RELEASE`, default `duckdb` on `PATH`) and checks that binary is the submodule's tag. CI installs that binary in `scripts/ci/install-tools.sh`.
 - Never let a pipeline hide a failed query: an empty result can satisfy "empty output" checks.
 

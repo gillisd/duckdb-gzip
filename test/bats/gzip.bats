@@ -96,6 +96,9 @@ system_gunzip() {
 	# under this limit the result heap's allocation fails, not the codec's own
 	head -c 314572800 /dev/urandom > "$BATS_TEST_TMPDIR/random.bin"
 	require_memory_limits
+	# reading the input fits under the limit, so the failure below comes from the gzip stage
+	run sql_with_memory_limit 1900000 "SET threads = 1; SELECT octet_length(content) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');"
+	[ "$status" -eq 0 ]
 	run sql_with_memory_limit 1900000 "SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');"
 	[ "$status" -ne 0 ]
 	[[ "$output" == "Out of Memory Error: "* ]]

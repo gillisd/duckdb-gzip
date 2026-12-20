@@ -78,6 +78,12 @@ setup() { load helpers; }
 	[[ "$output" == *"Invalid Input Error: gunzip: trailing data after gzip stream"* ]]
 }
 
+@test "gunzip treats trailing gzip magic as a truncated member" {
+	run sql "SELECT gunzip(gzip('a') || '\x1F\x8B'::BLOB);"
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"Invalid Input Error: gunzip: truncated gzip data"* ]]
+}
+
 @test "one bad row fails the whole query" {
 	run sql "SELECT gunzip(b) FROM (VALUES (gzip('ok')), ('bad'::BLOB)) t(b);"
 	[ "$status" -ne 0 ]

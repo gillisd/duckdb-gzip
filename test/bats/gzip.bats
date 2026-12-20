@@ -89,3 +89,12 @@ system_gunzip() {
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Invalid Input Error: gzip: compressed size exceeds the 4294967295-byte limit"* ]]
 }
+
+# bats test_tags=slow
+@test "DuckDB's own out-of-memory errors keep their type" {
+	# under this limit the result heap's allocation fails, not the codec's own
+	head -c 314572800 /dev/urandom > "$BATS_TEST_TMPDIR/random.bin"
+	run bash -c "ulimit -v 1900000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');\""
+	[ "$status" -ne 0 ]
+	[[ "$output" == "Out of Memory Error: "* ]]
+}

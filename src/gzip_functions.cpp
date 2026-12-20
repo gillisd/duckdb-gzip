@@ -41,8 +41,11 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name, C
 			});
 		} catch (const GzipError &error) {
 			throw cxx::InvalidInputException(std::string(function_name) + ": " + error.what());
+		} catch (const cxx::Exception &) {
+			// DuckDB's own errors, such as running out of memory in the result heap, keep their type
+			throw;
 		} catch (const std::exception &error) {
-			// out of memory, or a zlib failure the codec does not expect: still say which function it came from
+			// the codec running out of memory, or a zlib failure it does not expect: say which function it came from
 			throw std::runtime_error(std::string(function_name) + ": " + error.what());
 		}
 		result.SetString(row, cxx::varchar_t(output, static_cast<uint32_t>(size)));

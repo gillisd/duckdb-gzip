@@ -101,7 +101,9 @@ Installed as of 2026-12-20:
   - **`Decompress`** runs `InflateMembers` twice at most. The first pass validates everything (magic, every concatenated member, CRCs, trailing data, the limit) and counts the output into a 64 KiB scratch buffer that keeps the first 64 KiB. Output that fits is copied out of the scratch buffer. Longer output is inflated a second time, straight into the allocation. Oversized output is rejected without being held.
 - **`src/gzip_functions.cpp`** is the SQL surface. It registers `gzip(VARCHAR)`, `gzip(BLOB)` and `gunzip(BLOB)` through the C++ API.
   - Both exec callbacks are `Execute(input, name, codec)`. It handles NULL in, NULL out, reads each row's bytes, and passes an allocator backed by the result vector's string heap (`GetHeap().Allocate`).
-  - It places each result with `SetString`, with no further copy (results of 12 bytes or less are stored inline by `varchar_t`), and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`.
+  - It places each result with `SetString`, with no further copy (results of 12 bytes or less are stored inline by `varchar_t`), and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`. Its other catches:
+    - `cxx::Exception`, DuckDB's own errors such as running out of memory in the result heap, is rethrown unchanged so it keeps its type. Catch it before `std::exception`: it derives from `std::runtime_error`.
+    - Any other `std::exception`, from the codec running out of memory or an unexpected zlib failure, is rethrown with the function name in front.
   - The heap memory belongs to the result vector and is freed by DuckDB. Like all string data, it is not counted against `memory_limit`.
   - The cap is `MAX_BLOB_SIZE` (2^32 - 1).
 - **`src/gzip_extension.cpp`** is only the entrypoint.

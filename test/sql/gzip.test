@@ -101,3 +101,10 @@ FROM (SELECT i, gzip(i::VARCHAR) AS g FROM range(30000) t(i)) c JOIN range(1000)
 WHERE decode(gunzip(g)) = c.i::VARCHAR
 ----
 1000
+
+# every overload is documented, as DuckDB's built-in functions are
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE function_name IN ('gzip', 'gunzip') AND description IS NOT NULL AND len(examples) > 0 AND len(categories) > 0
+----
+3

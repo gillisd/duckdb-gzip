@@ -40,12 +40,14 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name, C
 			validity.SetInvalid(row);
 			continue;
 		}
+		// results short enough to be stored inside the vector element need no heap space
+		char inlined[cxx::blob_t::INLINE_LENGTH];
 		char *output = nullptr;
 		std::size_t size = 0;
 		try {
 			codec(data.Data<cxx::blob_t>()[data.SelAt(row)].view(), MAX_BLOB_SIZE, [&](std::size_t output_size) {
 				size = output_size;
-				output = size == 0 ? nullptr : reinterpret_cast<char *>(heap.Allocate(size));
+				output = size <= cxx::blob_t::INLINE_LENGTH ? inlined : reinterpret_cast<char *>(heap.Allocate(size));
 				return output;
 			});
 		} catch (const GzipSizeLimitError &error) {
@@ -84,16 +86,34 @@ void GzipFunctions::Register(cxx::Extension &extension, cxx::Context &context) {
 	const auto blob = factory.CreateType(cxx::LogicalTypeId::BLOB);
 
 	// VARCHAR has no implicit cast to BLOB, and the explicit one decodes \x escapes, so text gets its own overload
-	for (const auto parameter_type : {cxx::LogicalTypeId::VARCHAR, cxx::LogicalTypeId::BLOB}) {
-		auto gzip = cxx::ScalarFunction::Create(factory);
-		gzip.SetName("gzip").SetExecCallback(GzipExec);
-		gzip.GetSignature().AddParameter("data", factory.CreateType(parameter_type)).SetReturnType(blob);
-		extension.Register(gzip);
-	}
+	auto gzip_string = cxx::ScalarFunction::Create(factory);
+	gzip_string.SetName("gzip").SetExecCallback(GzipExec);
+	gzip_string.GetSignature()
+	    .AddParameter("data", factory.CreateType(cxx::LogicalTypeId::VARCHAR))
+	    .SetReturnType(blob);
+	gzip_string.GetDocs()
+	    .SetDescription("Compresses the UTF-8 bytes of `data` into a gzip stream (RFC 1952).")
+	    .AddExample("", "gzip('hello world')")
+	    .AddCategory("string");
+	extension.Register(gzip_string);
+
+	auto gzip_blob = cxx::ScalarFunction::Create(factory);
+	gzip_blob.SetName("gzip").SetExecCallback(GzipExec);
+	gzip_blob.GetSignature().AddParameter("data", blob).SetReturnType(blob);
+	gzip_blob.GetDocs()
+	    .SetDescription("Compresses `data` into a gzip stream (RFC 1952).")
+	    .AddExample("", "gzip('\\xAA\\xBB'::BLOB)")
+	    .AddCategory("blob");
+	extension.Register(gzip_blob);
 
 	auto gunzip = cxx::ScalarFunction::Create(factory);
 	gunzip.SetName("gunzip").SetExecCallback(GunzipExec);
 	gunzip.GetSignature().AddParameter("data", blob).SetReturnType(blob);
+	gunzip.GetDocs()
+	    .SetDescription("Decompresses the gzip stream `data`, which may hold several concatenated members. Corrupt, "
+		                "truncated or trailing data is an error.")
+	    .AddExample("", "decode(gunzip(gzip('hello world')))")
+	    .AddCategory("blob");
 	extension.Register(gunzip);
 }
 

@@ -69,7 +69,7 @@ setup() { load helpers; }
 	run sql "WITH h AS (SELECT hex(gzip('hello world')) AS x)
 	         SELECT gunzip(unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM h;"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: invalid gzip data"* ]]
+	[[ "$output" == *"gunzip: invalid gzip data (incorrect data check)"* ]]
 }
 
 @test "gunzip rejects trailing garbage" {
@@ -99,7 +99,7 @@ setup() { load helpers; }
 	run sql "WITH h AS (SELECT hex(gzip('second')) AS x)
 	         SELECT gunzip(gzip('ok') || unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM h;"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"gunzip: invalid gzip data"* ]]
+	[[ "$output" == *"gunzip: invalid gzip data (incorrect data check)"* ]]
 }
 
 @test "gunzip round-trips many vectors with NULLs and constants" {

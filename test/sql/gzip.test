@@ -63,7 +63,7 @@ SELECT gunzip(unhex(left(hex(gzip('hello world')), 30)))
 statement error
 SELECT gunzip(unhex(left(hex(gzip('hello world')), 46) || 'DEADBEEF' || right(hex(gzip('hello world')), 8)))
 ----
-<REGEX>:.*gunzip: invalid gzip data.*
+<REGEX>:.*gunzip: invalid gzip data \(incorrect data check\).*
 
 statement error
 SELECT gunzip(gzip('a') || '\x00junk'::BLOB)
@@ -76,17 +76,17 @@ SELECT decode(gunzip(gzip('x') || gzip('') || gzip('')))
 ----
 x
 
-# output past the 64 KiB scratch buffer is inflated again into an exactly sized buffer, which is full while
-# empty members and trailers remain
+# output past the 64 KiB scratch buffer is inflated again into an exactly sized buffer; the last member is empty,
+# so it is read while that buffer is already full
 query I
-SELECT octet_length(gunzip(gzip(repeat('a', 100000)) || gzip('') || gzip('bc')))
+SELECT octet_length(gunzip(gzip(repeat('a', 100000)) || gzip('') || gzip('bc') || gzip('')))
 ----
 100002
 
 statement error
 SELECT gunzip(gzip('first') || unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM (SELECT hex(gzip('second')) AS x)
 ----
-<REGEX>:.*gunzip: invalid gzip data.*
+<REGEX>:.*gunzip: invalid gzip data \(incorrect data check\).*
 
 # byte-identical on every platform: mtime 0 and OS 255 (unknown) in the header, whatever the build host
 query I

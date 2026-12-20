@@ -7,7 +7,7 @@ namespace duckdb {
 namespace gzip {
 
 struct GzipFunctions {
-	//! Registers the "gzip" scalar function
+	//! Registers the "gzip" and "gunzip" scalar functions
 	static void Register(cxx::Extension &extension, cxx::Context &context);
 };
 

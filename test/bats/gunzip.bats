@@ -118,8 +118,8 @@ setup() { load helpers; }
 
 # bats test_tags=slow
 @test "gunzip rejects an over-limit row without materialising it" {
-	head -c 4294967296 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/bomb.gz"
 	require_memory_limits
+	head -c 4294967296 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/bomb.gz"
 	run sql_with_memory_limit 3000000 "SELECT octet_length(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/bomb.gz');"
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Out of Range Error: gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]

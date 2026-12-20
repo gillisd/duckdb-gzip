@@ -37,7 +37,9 @@ jobs:
       # vcpkg.json is the one place the vcpkg commit (and with it zlib 1.4) is pinned
       - name: Read the vcpkg commit
         id: vcpkg
-        run: echo "commit=$(scripts/vcpkg-baseline.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          commit="$(scripts/vcpkg-baseline.sh)"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build extension

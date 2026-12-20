@@ -1,1 +1,11 @@
+# Local reference clones (see CLAUDE.md)
 /references/
+# Build outputs and caches
+/build/
+/.cache/
+/vcpkg_installed/
+# Agent and editor state
+/.claude/
+/.superpowers/
+.swp
+*.swp

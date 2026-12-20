@@ -104,6 +104,7 @@ Installed as of 2026-12-20:
   - It places each result with `SetString`, with no further copy (results of 12 bytes or less are stored inline by `varchar_t`), and rethrows `GzipError` as `cxx::InvalidInputException("gzip: …" / "gunzip: …")`. Its other catches:
     - `cxx::Exception`, DuckDB's own errors such as running out of memory in the result heap, is rethrown unchanged so it keeps its type. Catch it before `std::exception`: it derives from `std::runtime_error`.
     - Any other `std::exception`, from the codec running out of memory or an unexpected zlib failure, is rethrown with the function name in front.
+    - Because the v2.0.1 C++ API has no out-of-memory or internal exception type, DuckDB labels that last kind "Invalid Input Error", e.g. `Invalid Input Error: gzip: std::bad_alloc`. The codec's own memory is not small: `Compress`'s chunks grow with the output.
   - The heap memory belongs to the result vector and is freed by DuckDB. Like all string data, it is not counted against `memory_limit`.
   - The cap is `MAX_BLOB_SIZE` (2^32 - 1).
 - **`src/gzip_extension.cpp`** is only the entrypoint.

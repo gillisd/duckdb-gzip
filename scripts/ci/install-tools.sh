@@ -12,21 +12,27 @@ readonly VCPKG_COMMIT=98d7375b79be7551ac3db6fbe668a08da9b1cac5
 os="${1:?usage: install-tools.sh linux|macos}"
 # The official DuckDB release the duckdb submodule is pinned to, for loading the built extension into
 duckdb_release="$(git -C duckdb describe --tags --exact-match)"
-case "${os}" in
-linux)
+case "${os}-$(uname -m)" in
+linux-x86_64)
 	cmake_asset="cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
 	cmake_bin="cmake-${CMAKE_VERSION}-linux-x86_64/bin"
 	ninja_asset=ninja-linux.zip
 	duckdb_cli_asset=duckdb-cli-linux-amd64.tar.gz
 	;;
-macos)
+linux-aarch64)
+	cmake_asset="cmake-${CMAKE_VERSION}-linux-aarch64.tar.gz"
+	cmake_bin="cmake-${CMAKE_VERSION}-linux-aarch64/bin"
+	ninja_asset=ninja-linux-aarch64.zip
+	duckdb_cli_asset=duckdb-cli-linux-arm64.tar.gz
+	;;
+macos-*)
 	cmake_asset="cmake-${CMAKE_VERSION}-macos-universal.tar.gz"
 	cmake_bin="cmake-${CMAKE_VERSION}-macos-universal/CMake.app/Contents/bin"
 	ninja_asset=ninja-mac.zip
 	duckdb_cli_asset=duckdb-cli-osx-universal.tar.gz
 	;;
 *)
-	echo "unknown OS: ${os}" >&2
+	echo "unsupported runner: ${os} on $(uname -m)" >&2
 	exit 2
 	;;
 esac

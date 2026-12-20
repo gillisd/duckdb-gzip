@@ -56,10 +56,11 @@ system_gunzip() {
 	[ "$output" = "true" ]
 }
 
-@test "gzip is deterministic" {
-	run sql "SELECT bool_and(gzip(txt) = gzip(txt)) FROM fixture;"
+@test "gzip output is the same bytes on every platform" {
+	# header: magic, deflate, no flags, mtime 0, no extra flags, OS 255 (unknown) rather than the build host's
+	run sql "SELECT hex(gzip('hello world'));"
 	[ "$status" -eq 0 ]
-	[ "$output" = "true" ]
+	[ "$output" = "1F8B08000000000000FFCB48CDC9C95728CF2FCA49010085114A0D0B000000" ]
 }
 
 # bats test_tags=slow

@@ -20,6 +20,8 @@ namespace {
 constexpr int GZIP_WINDOW_BITS = MAX_WBITS + 16;
 //! zlib's default deflate memory level
 constexpr int DEFAULT_MEM_LEVEL = 8;
+//! The gzip header's OS value for "unknown" (RFC 1952)
+constexpr int UNKNOWN_OS = 255;
 //! Decompress's scratch buffer: output that fits is copied out of it instead of being inflated a second time
 constexpr std::size_t SCRATCH_SIZE = std::size_t {64} * 1024;
 //! The size of the pieces Compress collects output in, past the first
@@ -55,6 +57,13 @@ public:
 		if (status != Z_OK) {
 			ThrowZlibError(stream, status);
 		}
+		// zlib writes the build host's OS into the header by default; "unknown" keeps output identical everywhere
+		header.os = UNKNOWN_OS;
+		status = deflateSetHeader(&stream, &header);
+		if (status != Z_OK) {
+			deflateEnd(&stream);
+			ThrowZlibError(stream, status);
+		}
 	}
 	~Deflater() {
 		deflateEnd(&stream);
@@ -64,6 +73,10 @@ public:
 
 public:
 	z_stream stream {};
+
+private:
+	//! The gzip header fields: all zero (no name, no mtime) but the OS. zlib reads it while writing the header.
+	gz_header header {};
 };
 
 //! Owns an inflate stream for the duration of one decompression

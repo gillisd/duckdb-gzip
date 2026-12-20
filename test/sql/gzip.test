@@ -14,12 +14,58 @@ SELECT decode(gunzip(gzip('duck')))
 ----
 duck
 
+query II
+SELECT typeof(gzip('duck')), typeof(gzip('duck'::BLOB))
+----
+BLOB	BLOB
+
+# text is compressed as its raw bytes, not decoded like a \x BLOB literal
 query I
-SELECT gunzip(gzip(NULL::BLOB)) IS NULL
+SELECT octet_length(gunzip(gzip('\x41')))
+----
+4
+
+query I
+SELECT gunzip(gzip('\x00\xFF'::BLOB)) = '\x00\xFF'::BLOB
 ----
 true
+
+query I
+SELECT octet_length(gunzip(gzip('')))
+----
+0
+
+query II
+SELECT gzip(NULL::VARCHAR) IS NULL, gunzip(NULL::BLOB) IS NULL
+----
+true	true
+
+query I
+SELECT decode(gunzip(gzip('ab') || gzip('cd')))
+----
+abcd
+
+query I
+SELECT count(*) FROM range(5000) t(i) WHERE decode(gunzip(gzip(i::VARCHAR))) = i::VARCHAR
+----
+5000
 
 statement error
 SELECT gunzip('x'::BLOB)
 ----
 <REGEX>:.*gunzip: invalid gzip data.*
+
+statement error
+SELECT gunzip(unhex(left(hex(gzip('hello world')), 30)))
+----
+<REGEX>:.*gunzip: truncated gzip data.*
+
+statement error
+SELECT gunzip(unhex(left(hex(gzip('hello world')), 46) || 'DEADBEEF' || right(hex(gzip('hello world')), 8)))
+----
+<REGEX>:.*gunzip: invalid gzip data.*
+
+statement error
+SELECT gunzip(gzip('a') || '\x00junk'::BLOB)
+----
+<REGEX>:.*gunzip: trailing data after gzip stream.*

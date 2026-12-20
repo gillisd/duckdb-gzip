@@ -56,7 +56,8 @@ The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `
 - The workflow ref and `ci_tools_version` are `v2.0-cyanoptera`, matching the DuckDB v2.0.1 submodule. Avro tracks `@main` because it follows DuckDB `main`.
 - `vcpkg_commit` is `vcpkg.json`'s `builtin-baseline`, read by the `prepare` job with `scripts/vcpkg-baseline.sh`. The reusable workflow defaults to vcpkg 2026.06.24, which has no zlib 1.4.
 - **`reduced_ci_mode: disabled`.** In `auto` mode (avro's default), pull-request runs drop every arch with `run_in_reduced_ci_mode: false`, macOS included (see `references/duckdb-ci/matrix/extensions.json` and `matrix.py`). Avro therefore tests macOS only on pushes. This repo must test macOS on every run.
-- `exclude_archs` limits the matrix to Linux and macOS: `windows_amd64;windows_arm64;windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4;wasm_mvp;wasm_eh;wasm_threads`.
+- `exclude_archs` is avro's (`windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4`), so the matrix covers every platform the community build ships: Linux, macOS, Windows and Wasm.
+- `opt_in_archs: 'osx_amd64'`. Intel macOS is opt-in in DuckDB's matrix (`references/duckdb-ci/matrix/extensions.json`), and avro leaves it out.
 - No `deploy` job: it needs DuckDB's S3 secrets.
 
 The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. `actions/checkout` fetches the submodule shallow and without tags, so a step before those runs `scripts/fetch-duckdb-release-tag.sh`. The script looks up the submodule commit's tag with `git ls-remote --tags` and fetches just that tag. The slow (4 GiB) tests run only locally.

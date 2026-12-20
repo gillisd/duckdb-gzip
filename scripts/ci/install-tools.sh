@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs the pinned build and test toolchain (see the version table in CLAUDE.md) on a GitHub Actions runner.
+# Installs the pinned build and test toolchain (see the version table in CLAUDE.md), and the official DuckDB CLI
+# matching the duckdb submodule, on a GitHub Actions runner. Run it from the repository root.
 # Usage: install-tools.sh linux|macos
 set -euo pipefail
 
@@ -9,16 +10,20 @@ readonly BATS_VERSION=1.14.0
 readonly VCPKG_COMMIT=98d7375b79be7551ac3db6fbe668a08da9b1cac5
 
 os="${1:?usage: install-tools.sh linux|macos}"
+# The official DuckDB release the duckdb submodule is pinned to, for loading the built extension into
+duckdb_release="$(git -C duckdb describe --tags --exact-match)"
 case "${os}" in
 linux)
 	cmake_asset="cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
 	cmake_bin="cmake-${CMAKE_VERSION}-linux-x86_64/bin"
 	ninja_asset=ninja-linux.zip
+	duckdb_cli_asset=duckdb-cli-linux-amd64.tar.gz
 	;;
 macos)
 	cmake_asset="cmake-${CMAKE_VERSION}-macos-universal.tar.gz"
 	cmake_bin="cmake-${CMAKE_VERSION}-macos-universal/CMake.app/Contents/bin"
 	ninja_asset=ninja-mac.zip
+	duckdb_cli_asset=duckdb-cli-osx-universal.tar.gz
 	;;
 *)
 	echo "unknown OS: ${os}" >&2
@@ -37,6 +42,9 @@ tar -xzf "${cmake_asset}"
 
 gh release download "v${NINJA_VERSION}" --repo ninja-build/ninja --clobber --pattern "${ninja_asset}"
 unzip -o -q "${ninja_asset}" -d bin
+
+gh release download "${duckdb_release}" --repo duckdb/duckdb --clobber --pattern "${duckdb_cli_asset}"
+tar -xzf "${duckdb_cli_asset}" -C bin
 
 gh release download "v${BATS_VERSION}" --repo bats-core/bats-core --clobber --archive tar.gz
 tar -xzf "bats-core-${BATS_VERSION}.tar.gz"

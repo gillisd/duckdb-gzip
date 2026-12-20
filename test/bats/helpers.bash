@@ -8,3 +8,7 @@ FIXTURE="$REPO_ROOT/test/fixtures/fixture.sql"
 sql() {
 	{ [[ -f "$FIXTURE" ]] && cat "$FIXTURE"; printf '%s\n' "$1"; } | "$DUCKDB" -no-agent -csv -noheader -bail :memory:
 }
+
+# The loadable extension, and an official DuckDB release binary of the same version to load it into
+EXTENSION="$REPO_ROOT/build/release/extension/gzip/gzip.duckdb_extension"
+DUCKDB_RELEASE="${DUCKDB_RELEASE:-duckdb}"

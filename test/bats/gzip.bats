@@ -77,3 +77,15 @@ system_gunzip() {
 	[ "$status" -eq 0 ]
 	[ "$output" = "true" ]
 }
+
+# bats test_tags=slow
+@test "gzip rejects output larger than the BLOB limit" {
+	# incompressible input of the maximum BLOB size compresses to slightly more; kept on disk, not in a RAM-backed
+	# temp dir, as the query already holds the input and the compressed chunks (~8.5 GiB)
+	local input="$REPO_ROOT/build/random-max.bin"
+	head -c 4294967295 /dev/urandom > "$input"
+	run sql "SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$input');"
+	rm -f "$input"
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"Invalid Input Error: gzip: compressed size exceeds the 4294967295-byte limit"* ]]
+}

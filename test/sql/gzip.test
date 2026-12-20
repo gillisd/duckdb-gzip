@@ -139,3 +139,15 @@ SELECT octet_length(gzip(b)) > 1048576 * 2, gunzip(gzip(b)) = b, md5(gunzip(gzip
 FROM (SELECT encode(string_agg(md5(i::VARCHAR), '' ORDER BY i)) AS b FROM range(200000) t(i))
 ----
 true	true	true
+
+# a table scan runs on several threads, each with its own codec
+statement ok
+SET threads = 4
+
+statement ok
+CREATE TABLE parallel AS SELECT i::VARCHAR || repeat('x', i % 100) AS v FROM range(1000000) t(i)
+
+query II
+SELECT bool_and(decode(gunzip(gzip(v))) = v), count(*) FROM parallel
+----
+true	1000000

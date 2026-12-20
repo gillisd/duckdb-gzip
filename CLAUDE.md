@@ -58,7 +58,9 @@ The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `
 - `exclude_archs` limits the matrix to Linux and macOS: `windows_amd64;windows_arm64;windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4;wasm_mvp;wasm_eh;wasm_threads`.
 - No `deploy` job: it needs DuckDB's S3 secrets.
 
-The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. The slow (4 GiB) test runs only locally.
+The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. `actions/checkout` fetches the submodule shallow and without tags, so a step before those first looks up the submodule commit's tag (`git ls-remote --tags`) and fetches just that tag. The slow (4 GiB) tests run only locally.
+
+The submodule commit is the single source of the DuckDB version: the Makefile, `install-tools.sh` and `loadable.bats` all read it as `git -C duckdb describe --tags --exact-match`. Don't pin `v2.0.1` anywhere else.
 
 ## Key facts from the references
 
@@ -116,7 +118,7 @@ make release        # → build/release/duckdb (gzip statically linked), build/r
 make debug          # same under build/debug
 ```
 
-The first build compiles all of DuckDB. Later builds are incremental. The Makefile sets `OVERRIDE_GIT_DESCRIBE` to the duckdb submodule's exact release tag (v2.0.1). Without it DuckDB stamps a dev version and the commit hash, and official release binaries refuse to `LOAD` the extension.
+The first build compiles all of DuckDB. Later builds are incremental. The Makefile sets `OVERRIDE_GIT_DESCRIBE` to the duckdb submodule's exact release tag (v2.0.1). Without it DuckDB stamps a dev version and the commit hash, and official release binaries refuse to `LOAD` the extension. If `DUCKDB_VERSION` (set by the distribution CI) or `OVERRIDE_GIT_DESCRIBE` is already set, the Makefile uses that. Otherwise, when the tag is missing (a shallow submodule clone), `make` stops with an error rather than build a dev-stamped extension. Fix it with `git -C duckdb fetch --tags`.
 
 **Tests:**
 

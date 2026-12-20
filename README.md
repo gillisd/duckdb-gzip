@@ -44,7 +44,7 @@ export VCPKG_TOOLCHAIN_PATH=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake GEN=
 make release
 ```
 
-This produces a DuckDB shell with the extension built in, `build/release/duckdb`, and the loadable extension, `build/release/extension/gzip/gzip.duckdb_extension`. The build is stamped with the release the `duckdb` submodule is pinned to, v2.0.1, so the official v2.0.1 `duckdb` binary loads the extension when started with `-unsigned`:
+This produces a DuckDB shell with the extension built in, `build/release/duckdb`, and the loadable extension, `build/release/extension/gzip/gzip.duckdb_extension`. The build is stamped with the release tag of the `duckdb` submodule, v2.0.1. `make` reads that tag from the submodule, so after a shallow, tagless clone run `git -C duckdb fetch --tags` first. Because of the stamp, the official v2.0.1 `duckdb` binary loads the extension when started with `-unsigned`:
 
 ```sql
 LOAD 'path/to/gzip.duckdb_extension';

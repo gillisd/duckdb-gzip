@@ -12,13 +12,13 @@
 
 ## Global Constraints
 
-- DuckDB submodule at tag `v2.0.1` (`8d78114e90a53823803660bf821f6073ac87da8c`). `references/duckdb` is at `main`, so check every API you use with `git -C /workspace/duckdb_gzip/references/duckdb show v2.0.1:<path>`.
-- extension-ci-tools submodule on branch `v2.0-cyanoptera`. A clone of that branch is already at `/workspace/duckdb_gzip/references/extension-ci-tools`.
+- DuckDB submodule at tag `v2.0.1` (`8d78114e90a53823803660bf821f6073ac87da8c`). `references/duckdb` is at `main`, so check every API you use with `git -C references/duckdb show v2.0.1:<path>`.
+- extension-ci-tools submodule on branch `v2.0-cyanoptera`. A clone of that branch is already at `references/extension-ci-tools`.
 - zlib 1.4 via vcpkg, `builtin-baseline` `98d7375b79be7551ac3db6fbe668a08da9b1cac5`.
 - `CMAKE_CXX_STANDARD 17` + `CMAKE_CXX_STANDARD_REQUIRED ON`, as in `duckdb-avro`. No compiler warnings. Format with DuckDB's `.clang-format`.
 - No Python anywhere in the implementation, the build glue or the tests. Fixtures are SQL, tests are bats + the DuckDB CLI.
 - No backwards-compatibility code: no WASM blocks, no version guards, no fallbacks.
-- No web search. Missing sources are cloned with `gh repo clone` into `/workspace/duckdb_gzip/references/`.
+- No web search. Missing sources are cloned with `gh repo clone` into `references/`.
 - Errors from `gunzip` are `duckdb::cxx::InvalidInputException`s whose message starts with `gunzip: `. The CLI shows them as `Invalid Input Error: gunzip: …`.
 - **Commit small, push every commit.** `git push origin HEAD` after each commit. Then `gh run watch` the push's runs, or at least check them before the next task starts. The `Commit & push` steps below are the minimum; commit more often when a step lands something coherent.
 - **CI green on Linux and macOS** (both workflows) is part of each task's definition of done.
@@ -76,7 +76,7 @@ test/sql/gzip.test              sqllogictests (run by the reusable CI workflow)
 - Produces: `build/release/duckdb`, a shell with `gzip` statically linked. `build/release/extension/gzip/gzip.duckdb_extension`. `test/bats/helpers.bash` with `DUCKDB`, `FIXTURE` and `sql <query>` (see Step 1). An entrypoint in `src/gzip_extension.cpp` that later tasks extend with one call.
 
 - [x] **Step 1: Install the tools.** Done 2026-12-20. Locations are in the CLAUDE.md "Toolchain status" table. If anything is missing on a fresh machine, install it (you have root).
-  Verify: `cmake --version` → `4.5.2`, `ninja --version` → `1.13.2`, `bats --version` → `Bats 1.14.0`, `clangd --version` → `23.1.8`, `echo $VCPKG_TOOLCHAIN_PATH` → `/opt/vcpkg/scripts/buildsystems/vcpkg.cmake`.
+  Verify: `cmake --version` → `4.5.2`, `ninja --version` → `1.13.2`, `bats --version` → `Bats 1.14.0`, `clangd --version` → `23.1.8`, `echo $VCPKG_TOOLCHAIN_PATH` → `$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake`.
 
 - [ ] **Step 2: Write the failing test.** `test/bats/helpers.bash`:
 

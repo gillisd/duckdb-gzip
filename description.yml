@@ -1,0 +1,26 @@
+extension:
+  name: gzip
+  description: Compress and decompress values with gzip
+  version: 1.0.0
+  language: C++
+  build: cmake
+  license: MIT
+  # zlib 1.4 is first in this vcpkg commit, the builtin-baseline of vcpkg.json
+  vcpkg_commit: "98d7375b79be7551ac3db6fbe668a08da9b1cac5"
+  opt_in_platforms: "linux_amd64_musl;linux_arm64_musl;osx_amd64;windows_arm64"
+  maintainers:
+    - gillisd
+
+repo:
+  github: gillisd/duckdb-gzip
+  # ref: the commit on master to release
+
+docs:
+  hello_world: |
+    SELECT gzip('hello world') AS compressed;
+    SELECT decode(gunzip(gzip('hello world'))) AS text;
+    SELECT filename, decode(gunzip(content)) AS text FROM read_blob('notes.txt.gz');
+  extended_description: |
+    gzip(data) compresses a VARCHAR or BLOB into a standard gzip stream (RFC 1952) that gzip -d and every other
+    gzip reader can decompress. gunzip(data) decompresses a gzip stream, including several concatenated members,
+    back into a BLOB; use decode() to turn text back into a VARCHAR.

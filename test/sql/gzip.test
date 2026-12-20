@@ -93,3 +93,11 @@ query I
 SELECT hex(gzip('hello world'))
 ----
 1F8B08000000000000FFCB48CDC9C95728CF2FCA49010085114A0D0B000000
+
+# the larger side of a hash join is its probe side, whose columns come out as dictionary vectors
+query I
+SELECT count(*)
+FROM (SELECT i, gzip(i::VARCHAR) AS g FROM range(30000) t(i)) c JOIN range(1000) k(j) ON c.i = j * 30
+WHERE decode(gunzip(g)) = c.i::VARCHAR
+----
+1000

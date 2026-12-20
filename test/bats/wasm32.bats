@@ -2,6 +2,7 @@ setup() { load helpers; }
 
 # The Wasm builds are 32-bit, so the 4 GiB limit is the largest std::size_t there. CI builds Wasm without running it,
 # so this test builds the codec for wasm32 with Emscripten and runs it under node.
+# It links Emscripten's zlib port rather than the pinned vcpkg zlib: the limit arithmetic it checks is the codec's own.
 # bats test_tags=slow
 @test "gunzip rejects output larger than the BLOB limit on wasm32" {
 	command -v em++ > /dev/null || skip "needs Emscripten (em++) and node"

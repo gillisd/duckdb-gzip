@@ -104,11 +104,6 @@ bool StartsWithGzipMagic(std::string_view bytes) {
 	       static_cast<unsigned char>(bytes[1]) == 0x8b;
 }
 
-//! The input zlib has not consumed yet
-std::string_view UnreadInput(const z_stream &stream) {
-	return {reinterpret_cast<const char *>(stream.next_in), stream.avail_in};
-}
-
 //! Where the next inflate output goes, and how much room is there
 struct OutputWindow {
 	char *data;
@@ -150,7 +145,7 @@ std::size_t InflateMembers(std::string_view input, std::size_t max_output_size, 
 			if (consumed == input.size()) {
 				return produced;
 			}
-			if (!StartsWithGzipMagic(UnreadInput(stream))) {
+			if (!StartsWithGzipMagic(input.substr(consumed))) {
 				throw GzipError("trailing data after gzip stream");
 			}
 			inflateReset(&stream);
@@ -233,7 +228,7 @@ void Decompress(std::string_view input, std::size_t max_output_size, const Alloc
 	const auto second_pass = InflateMembers(
 	    input, size, [&](std::size_t produced) { return OutputWindow {output + produced, size - produced}; });
 	if (second_pass != size) {
-		throw std::logic_error("gzip: the second inflate pass disagrees with the first");
+		throw std::logic_error("the second inflate pass disagrees with the first");
 	}
 }
 

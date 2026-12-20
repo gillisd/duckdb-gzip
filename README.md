@@ -35,7 +35,12 @@ Both functions return NULL for NULL input.
 
 ## Building
 
-The extension targets DuckDB v2.0.1 and is built with DuckDB's extension tooling. You need CMake, Ninja, a C++17 compiler and vcpkg (for zlib 1.4):
+The extension targets DuckDB v2.0.1 and is built with DuckDB's extension tooling. CI builds and tests it on Linux (x86-64 and arm64) and macOS (arm64).
+
+You need:
+- CMake and Ninja.
+- A C++17 compiler.
+- vcpkg at or after commit `98d7375` (the first with zlib 1.4; vcpkg's 2026.10.16 release predates it, so `git -C $VCPKG_ROOT pull` an older clone). On arm64 Linux, also set `VCPKG_FORCE_SYSTEM_BINARIES=1`.
 
 ```shell
 git clone --recurse-submodules https://github.com/gillisd/duckdb-gzip
@@ -44,13 +49,15 @@ export VCPKG_TOOLCHAIN_PATH=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake GEN=
 make release
 ```
 
-This produces a DuckDB shell with the extension built in, `build/release/duckdb`, and the loadable extension, `build/release/extension/gzip/gzip.duckdb_extension`. The build is stamped with the release tag of the `duckdb` submodule, v2.0.1. `make` reads that tag from the submodule, so after a shallow, tagless clone run `git -C duckdb fetch --tags` first. Because of the stamp, the official v2.0.1 `duckdb` binary loads the extension when started with `-unsigned`:
+This produces a DuckDB shell with the extension built in, `build/release/duckdb`, and the loadable extension, `build/release/extension/gzip/gzip.duckdb_extension`. The build is stamped with the release tag of the `duckdb` submodule, v2.0.1. `make` reads that tag from the submodule. After a shallow, tagless clone, run `scripts/fetch-duckdb-release-tag.sh` first. Because of the stamp, the official v2.0.1 `duckdb` binary loads the extension when started with `-unsigned`:
 
 ```sql
 LOAD 'path/to/gzip.duckdb_extension';
 ```
 
 ## Testing
+
+The black-box tests need bats-core 1.14 or later, `xxd` and `gzip`.
 
 ```shell
 bats --filter-tags '!slow' test/bats/                      # black-box tests (bats-core); loadable.bats needs the

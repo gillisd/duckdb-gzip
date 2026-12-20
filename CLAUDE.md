@@ -37,6 +37,7 @@ The implementation plan is `docs/superpowers/plans/2026-12-20-gzip-extension.md`
   | GitHub Actions | `actions/checkout@v7.0.1`, `actions/cache@v6.1.0` |
 
 - **Commit often, push every commit.** Work in small units: each commit is one coherent, building step, never a day's work in one lump. Push after **every** commit (`git push origin HEAD`). CI is free for this public repo, so let it check every step and look at the run (`gh run list`, `gh run watch`, `gh run view --log-failed`) before building on top of it.
+- **Never rewrite git history.** Always commit forward: no `--amend`, no rebasing pushed commits, no force-push, no reset of published work. A mistake gets a new commit that fixes it.
 - **CI must pass on Linux and macOS.** Work is not done while any job on the latest push is red. Look at failures with `gh run view <id> --log-failed`. Do not guess.
 
 ## Public repository

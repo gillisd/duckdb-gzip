@@ -30,7 +30,7 @@ The implementation plan is `docs/superpowers/plans/2026-12-20-gzip-extension.md`
   |------------|-----|
   | DuckDB submodule | tag `v2.0.1` (`8d78114e90a`, the same commit `duckdb-avro` uses) |
   | extension-ci-tools submodule | branch `v2.0-cyanoptera`, which matches DuckDB v2.0.x |
-  | zlib (vcpkg) | 1.4: `vcpkg.json` `builtin-baseline` = `98d7375b79be7551ac3db6fbe668a08da9b1cac5`, the vcpkg master commit that adds zlib 1.4. The latest vcpkg *release* (2026.10.16) still ships 1.3.2. |
+  | zlib (vcpkg) | 1.4: `vcpkg.json` `builtin-baseline` = `98d7375b79be7551ac3db6fbe668a08da9b1cac5`, the vcpkg master commit that adds zlib 1.4. The latest vcpkg *release* (2026.10.16) still ships 1.3.2. This is the only place the commit is written: CI reads it with `scripts/vcpkg-baseline.sh`. |
   | bats-core | v1.14.0 |
   | CMake / Ninja | v4.5.2 / v1.13.2 |
   | C++ standard | 17, the same as `duckdb-avro` (`CMAKE_CXX_STANDARD 17`, `CMAKE_CXX_STANDARD_REQUIRED ON`). Use the reference extension's standard, not the newest one DuckDB accepts. |
@@ -53,7 +53,7 @@ The implementation plan is `docs/superpowers/plans/2026-12-20-gzip-extension.md`
 The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `prepare` job (`duckdb/duckdb-ci/detect-runners@main`) feeding `duckdb/extension-ci-tools/.github/workflows/build.yml`. That reusable workflow builds the extension and runs the `test/sql` sqllogictests on each platform. It differs from avro in these ways:
 
 - The workflow ref and `ci_tools_version` are `v2.0-cyanoptera`, matching the DuckDB v2.0.1 submodule. Avro tracks `@main` because it follows DuckDB `main`.
-- `vcpkg_commit: 98d7375b79be7551ac3db6fbe668a08da9b1cac5`. The reusable workflow defaults to vcpkg 2026.06.24, which has no zlib 1.4.
+- `vcpkg_commit` is `vcpkg.json`'s `builtin-baseline`, read by the `prepare` job with `scripts/vcpkg-baseline.sh`. The reusable workflow defaults to vcpkg 2026.06.24, which has no zlib 1.4.
 - **`reduced_ci_mode: disabled`.** In `auto` mode (avro's default), pull-request runs drop every arch with `run_in_reduced_ci_mode: false`, macOS included (see `references/duckdb-ci/matrix/extensions.json` and `matrix.py`). Avro therefore tests macOS only on pushes. This repo must test macOS on every run.
 - `exclude_archs` limits the matrix to Linux and macOS: `windows_amd64;windows_arm64;windows_amd64_rtools;windows_amd64_mingw;linux_amd64_gcc4;wasm_mvp;wasm_eh;wasm_threads`.
 - No `deploy` job: it needs DuckDB's S3 secrets.

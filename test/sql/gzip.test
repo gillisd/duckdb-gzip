@@ -114,3 +114,15 @@ query I
 SELECT bool_and(substr(hex(gzip(i::VARCHAR)), 19, 2) = 'FF') FROM range(5000) t(i)
 ----
 true
+
+# the stream gunzip reuses across a vector's rows is reset after a failed, an empty and a large value
+query II
+SELECT i, octet_length(TRY(gunzip(b)))
+FROM (VALUES (1, gzip('hello')), (2, 'junk'::BLOB), (3, gzip('')), (4, gzip(repeat('z', 200000))), (5, gzip('after'))) t(i, b)
+ORDER BY i
+----
+1	5
+2	NULL
+3	0
+4	200000
+5	5

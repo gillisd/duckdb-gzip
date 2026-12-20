@@ -89,7 +89,7 @@ setup() { load helpers; }
 	head -c 4294967296 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/bomb.gz"
 	run sql "SELECT octet_length(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/bomb.gz');"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"Invalid Input Error: gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
+	[[ "$output" == *"Out of Range Error: gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
 }
 
 @test "gunzip rejects a corrupt member after a valid one" {
@@ -115,7 +115,7 @@ setup() { load helpers; }
 	head -c 4294967296 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/bomb.gz"
 	run bash -c "ulimit -v 3000000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SELECT octet_length(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/bomb.gz');\""
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"Invalid Input Error: gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
+	[[ "$output" == *"Out of Range Error: gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
 }
 
 # bats test_tags=slow

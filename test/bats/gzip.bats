@@ -87,7 +87,7 @@ system_gunzip() {
 	run sql "SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$input');"
 	rm -f "$input"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"Invalid Input Error: gzip: compressed size exceeds the 4294967295-byte limit"* ]]
+	[[ "$output" == *"Out of Range Error: gzip: compressed size exceeds the 4294967295-byte limit"* ]]
 }
 
 # bats test_tags=slow
@@ -97,6 +97,8 @@ system_gunzip() {
 	run bash -c "ulimit -v 1900000 && $(declare -f sql); DUCKDB='$DUCKDB' FIXTURE=/dev/null sql \"SET threads = 1; SELECT octet_length(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/random.bin');\""
 	[ "$status" -ne 0 ]
 	[[ "$output" == "Out of Memory Error: "* ]]
+	# DuckDB's own message, not the codec's
+	[[ "$output" != *"gzip: std::bad_alloc"* ]]
 }
 
 # bats test_tags=slow

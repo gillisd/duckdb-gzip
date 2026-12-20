@@ -40,7 +40,8 @@ std::string ZlibMessage(const z_stream &stream, int status) {
 }
 
 [[noreturn]] void ThrowSizeLimitExceeded(const char *what, std::size_t max_output_size) {
-	throw GzipError(std::string(what) + " size exceeds the " + std::to_string(max_output_size) + "-byte limit");
+	throw GzipSizeLimitError(std::string(what) + " size exceeds the " + std::to_string(max_output_size) +
+	                         "-byte limit");
 }
 
 //! The largest part of `remaining` bytes that one zlib call can take: its counters are 32-bit

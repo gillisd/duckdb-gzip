@@ -16,10 +16,12 @@ namespace {
 //! The longest value a BLOB holds: its length is stored in 32 bits
 constexpr cxx::idx_t MAX_BLOB_SIZE = std::numeric_limits<uint32_t>::max();
 
-//! The V2 C API error codes the codec's unexpected failures are reported with, which select the error class DuckDB
-//! shows (as duckdb-avro does: the C++ API has exception subclasses only for invalid input and interrupts)
+//! The V2 C API error codes codec failures other than invalid input are reported with, which select the error class
+//! DuckDB shows (as duckdb-avro does: the C++ API has exception subclasses only for invalid input and interrupts)
 enum class ErrorCode : int {
+	OUT_OF_RANGE = 2003,
 	OUT_OF_MEMORY = 3002,
+	//! Invalidates the database instance, as DuckDB's internal errors do: only for failures that cannot happen
 	INTERNAL = 8001,
 };
 
@@ -46,6 +48,10 @@ void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name, C
 				output = size == 0 ? nullptr : reinterpret_cast<char *>(heap.Allocate(size));
 				return output;
 			});
+		} catch (const GzipSizeLimitError &error) {
+			// as DuckDB reports a string too long for its type
+			throw cxx::Exception(static_cast<int>(ErrorCode::OUT_OF_RANGE),
+			                     std::string(function_name) + ": " + error.what());
 		} catch (const GzipError &error) {
 			throw cxx::InvalidInputException(std::string(function_name) + ": " + error.what());
 		} catch (const cxx::Exception &) {

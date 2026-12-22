@@ -34,12 +34,18 @@ jobs:
       - name: Read the descriptor and the DuckDB release
         id: read
         run: |
+          # assigned first: a command that fails inside echo would not fail the step
+          name="$(yq '.extension.name' description.yml)"
+          opt_in_platforms="$(yq '.extension.opt_in_platforms // ""' description.yml)"
+          vcpkg_commit="$(yq '.extension.vcpkg_commit' description.yml)"
+          duckdb_version="$(scripts/duckdb-release-tag.sh)"
+          duckdb_commit="$(git -C duckdb rev-parse HEAD)"
           {
-            echo "name=$(yq '.extension.name' description.yml)"
-            echo "opt_in_platforms=$(yq '.extension.opt_in_platforms // ""' description.yml)"
-            echo "vcpkg_commit=$(yq '.extension.vcpkg_commit' description.yml)"
-            echo "duckdb_version=$(scripts/duckdb-release-tag.sh)"
-            echo "duckdb_commit=$(git -C duckdb rev-parse HEAD)"
+            echo "name=${name}"
+            echo "opt_in_platforms=${opt_in_platforms}"
+            echo "vcpkg_commit=${vcpkg_commit}"
+            echo "duckdb_version=${duckdb_version}"
+            echo "duckdb_commit=${duckdb_commit}"
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
 

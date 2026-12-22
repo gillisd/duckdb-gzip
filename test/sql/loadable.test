@@ -1,0 +1,23 @@
+# name: test/sql/loadable.test
+# description: the loadable extension file, which is what INSTALL downloads, on every platform
+# group: [sql]
+
+# not `require gzip`, which would use the copy linked into this binary
+statement error
+SELECT gzip('x')
+----
+<REGEX>:.*Catalog Error.*gzip.*
+
+statement ok
+LOAD '{BUILD_DIRECTORY}/extension/gzip/gzip.duckdb_extension'
+
+query II
+SELECT decode(gunzip(gzip('loadable'))), gzip(NULL::BLOB) IS NULL
+----
+loadable	true
+
+# an exception crosses the C API function table of the loadable build
+statement error
+SELECT gunzip('junk'::BLOB)
+----
+<REGEX>:.*Invalid Input Error: gunzip: invalid gzip data \(not a gzip stream\).*

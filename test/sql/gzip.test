@@ -1,0 +1,155 @@
+# name: test/sql/gzip.test
+# description: gzip and gunzip scalar functions
+# group: [sql]
+
+require gzip
+
+query I
+SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'gzip'
+----
+true
+
+query I
+SELECT decode(gunzip(gzip('duck')))
+----
+duck
+
+query II
+SELECT typeof(gzip('duck')), typeof(gzip('duck'::BLOB))
+----
+BLOB	BLOB
+
+# text is compressed as its raw bytes, not decoded like a \x BLOB literal
+query I
+SELECT octet_length(gunzip(gzip('\x41')))
+----
+4
+
+query I
+SELECT gunzip(gzip('\x00\xFF'::BLOB)) = '\x00\xFF'::BLOB
+----
+true
+
+query I
+SELECT octet_length(gunzip(gzip('')))
+----
+0
+
+query II
+SELECT gzip(NULL::VARCHAR) IS NULL, gunzip(NULL::BLOB) IS NULL
+----
+true	true
+
+query I
+SELECT decode(gunzip(gzip('ab') || gzip('cd')))
+----
+abcd
+
+query I
+SELECT count(*) FROM range(5000) t(i) WHERE decode(gunzip(gzip(i::VARCHAR))) = i::VARCHAR
+----
+5000
+
+statement error
+SELECT gunzip('x'::BLOB)
+----
+<REGEX>:.*Invalid Input Error: gunzip: invalid gzip data \(not a gzip stream\).*
+
+statement error
+SELECT gunzip(unhex(left(hex(gzip('hello world')), 30)))
+----
+<REGEX>:.*Invalid Input Error: gunzip: truncated gzip data.*
+
+statement error
+SELECT gunzip(unhex(left(hex(gzip('hello world')), 46) || 'DEADBEEF' || right(hex(gzip('hello world')), 8)))
+----
+<REGEX>:.*Invalid Input Error: gunzip: invalid gzip data \(incorrect data check\).*
+
+statement error
+SELECT gunzip(gzip('a') || '\x00junk'::BLOB)
+----
+<REGEX>:.*Invalid Input Error: gunzip: trailing data after gzip stream.*
+
+# zero padding after the last member is ignored, as gzip -d does
+query I
+SELECT decode(gunzip(gzip('a') || '\x00\x00\x00\x00'::BLOB))
+----
+a
+
+# empty members after a short one
+query I
+SELECT decode(gunzip(gzip('x') || gzip('') || gzip('')))
+----
+x
+
+# output past the 64 KiB scratch buffer is inflated again into an exactly sized buffer; the last member is empty,
+# so it is read while that buffer is already full
+query I
+SELECT octet_length(gunzip(gzip(repeat('a', 100000)) || gzip('') || gzip('bc') || gzip('')))
+----
+100002
+
+statement error
+SELECT gunzip(gzip('first') || unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM (SELECT hex(gzip('second')) AS x)
+----
+<REGEX>:.*Invalid Input Error: gunzip: invalid gzip data \(incorrect data check\).*
+
+# byte-identical on every platform: mtime 0 and OS 255 (unknown) in the header, whatever the platform it was built for
+query I
+SELECT hex(gzip('hello world'))
+----
+1F8B08000000000000FFCB48CDC9C95728CF2FCA49010085114A0D0B000000
+
+# the larger side of a hash join is its probe side, whose columns come out as dictionary vectors. The comparison is in
+# the SELECT list because a WHERE would be pushed below the join, where they are still flat.
+query III
+SELECT count(*) FILTER (vector_type(g) = 'DICTIONARY_VECTOR') > 0,
+       count(*) FILTER (gzip(v) = g AND decode(gunzip(g)) = v), count(*) FILTER (gunzip(g) IS NULL)
+FROM (SELECT i, i::VARCHAR AS v, CASE WHEN i % 60 <> 0 THEN gzip(i::VARCHAR) END AS g FROM range(30000) t(i)) c
+JOIN range(1000) k(j) ON c.i = j * 30
+----
+true	500	500
+
+# every overload is documented, with a description, an example and a category
+query I
+SELECT count(*) FROM duckdb_functions()
+WHERE function_name IN ('gzip', 'gunzip') AND description IS NOT NULL AND len(examples) > 0 AND len(categories) > 0
+----
+3
+
+# every row of a vector gets the same fixed header (OS 255 is header byte 9), not just the first
+query I
+SELECT bool_and(substr(hex(gzip(i::VARCHAR)), 19, 2) = 'FF') FROM range(5000) t(i)
+----
+true
+
+# the stream a thread reuses is reset after a value cut off mid-stream, an empty one and a large one
+query II
+SELECT i, octet_length(TRY(gunzip(b)))
+FROM (VALUES (1, gzip('hello')), (2, unhex(left(hex(gzip('second')), 30))), (3, gzip('')), (4, gzip(repeat('z', 200000))), (5, gzip('after'))) t(i, b)
+ORDER BY i
+----
+1	5
+2	NULL
+3	0
+4	200000
+5	5
+
+# output longer than the first 1 MiB chunk is collected in several chunks and copied out whole
+query III
+SELECT octet_length(gzip(b)) > 1048576 * 2, gunzip(gzip(b)) = b, md5(gunzip(gzip(b))) = md5(b)
+FROM (SELECT encode(string_agg(md5(i::VARCHAR), '' ORDER BY i)) AS b FROM range(200000) t(i))
+----
+true	true	true
+
+# a table scan runs on several threads, each with its own codec
+statement ok
+SET threads = 4
+
+statement ok
+CREATE TABLE parallel AS SELECT i::VARCHAR || repeat('x', i % 100) AS v FROM range(1000000) t(i)
+
+query II
+SELECT bool_and(decode(gunzip(gzip(v))) IS NOT DISTINCT FROM v), count(*) FROM parallel
+----
+true	1000000

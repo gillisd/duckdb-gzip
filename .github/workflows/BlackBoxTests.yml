@@ -1,0 +1,87 @@
+#
+# Builds with a plain make, as a clone does: one job runs the bats suite, the other follows the README
+#
+name: Black-box Tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref != 'refs/heads/master' || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bats:
+    name: bats (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      # A plain checkout, without submodules: the build has to work from what git clone gives anyone
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install ccache
+        run: ${{ runner.os == 'macOS' && 'brew install ccache' || 'sudo apt-get update && sudo apt-get install --yes ccache' }}
+
+      - name: Cache ccache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: bats-${{ runner.os }}-${{ hashFiles('vcpkg.json', '.gitmodules') }}-${{ github.sha }}
+          restore-keys: |
+            bats-${{ runner.os }}-${{ hashFiles('vcpkg.json', '.gitmodules') }}-
+
+      - name: Build
+        run: make
+
+      - name: Install the test tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/install-tools.sh ${{ runner.os == 'macOS' && 'macos' || 'linux' }}
+
+      - name: Run bats
+        run: bats --filter-tags '!slow' test/bats/
+
+  # The README's Building section, step by step, in a bare Ubuntu container and on macOS with other tools off the PATH
+  readme:
+    name: README build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            container: ubuntu:24.04
+            install: apt-get update && apt-get install --yes build-essential cmake curl git pkg-config unzip zip
+          - os: macos-latest
+            install: brew install cmake pkg-config
+    steps:
+      - name: Install the build tools
+        run: ${{ matrix.install }}
+
+      - name: Hide the other tools the runner comes with
+        if: runner.os == 'macOS'
+        run: echo "PATH=$(brew --prefix cmake)/bin:$(brew --prefix pkg-config)/bin:/usr/bin:/bin:/usr/sbin:/sbin" >> "$GITHUB_ENV"
+
+      - name: Clone
+        run: |
+          git clone "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" duckdb-gzip
+          git -C duckdb-gzip fetch --quiet origin "$GITHUB_SHA"
+          git -C duckdb-gzip checkout --quiet FETCH_HEAD
+
+      - name: Make
+        working-directory: duckdb-gzip
+        run: make
+
+      - name: Run the shell it built
+        working-directory: duckdb-gzip
+        run: test "$(build/release/duckdb -csv -noheader -c "SELECT decode(gunzip(gzip('hi')))")" = hi

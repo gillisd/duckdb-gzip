@@ -1,0 +1,63 @@
+#
+# Builds the extension through the workflow duckdb/community-extensions uses, with the inputs it takes from
+# description.yml, so the submission's build has already run here
+#
+name: Community Extension Build
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref != 'refs/heads/master' || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
+jobs:
+  descriptor:
+    name: Read description.yml
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.read.outputs.name }}
+      opt_in_platforms: ${{ steps.read.outputs.opt_in_platforms }}
+      vcpkg_commit: ${{ steps.read.outputs.vcpkg_commit }}
+      duckdb_version: ${{ steps.read.outputs.duckdb_version }}
+      duckdb_commit: ${{ steps.read.outputs.duckdb_commit }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+
+      - name: Read the descriptor and the DuckDB release
+        id: read
+        run: |
+          # assigned first: a command that fails inside echo would not fail the step
+          name="$(yq '.extension.name' description.yml)"
+          opt_in_platforms="$(yq '.extension.opt_in_platforms // ""' description.yml)"
+          vcpkg_commit="$(yq '.extension.vcpkg_commit' description.yml)"
+          duckdb_version="$(scripts/duckdb-release-tag.sh)"
+          duckdb_commit="$(git -C duckdb rev-parse HEAD)"
+          {
+            echo "name=${name}"
+            echo "opt_in_platforms=${opt_in_platforms}"
+            echo "vcpkg_commit=${vcpkg_commit}"
+            echo "duckdb_version=${duckdb_version}"
+            echo "duckdb_commit=${duckdb_commit}"
+          } >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  build:
+    name: Build extension
+    needs: descriptor
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
+    with:
+      extension_name: ${{ needs.descriptor.outputs.name }}
+      duckdb_version: ${{ needs.descriptor.outputs.duckdb_version }}
+      duckdb_commit: ${{ needs.descriptor.outputs.duckdb_commit }}
+      ci_tools_version: v2.0-cyanoptera
+      opt_in_archs: ${{ needs.descriptor.outputs.opt_in_platforms }}
+      vcpkg_commit: ${{ needs.descriptor.outputs.vcpkg_commit }}
+      reduced_ci_mode: disabled

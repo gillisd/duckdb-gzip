@@ -122,3 +122,20 @@ system_gunzip() {
 	[ "$status" -ne 0 ]
 	[[ "$output" == "Out of Memory Error: gzip: failed to allocate memory"* ]]
 }
+
+@test "gzip and gunzip read columns DuckDB hands over FSST-compressed" {
+	local db="$BATS_TEST_TMPDIR/fsst.db"
+	run sql "ATTACH '$db' AS fsst (STORAGE_VERSION 'v1.0.0');
+	         SET force_compression = 'fsst';
+	         CREATE TABLE fsst.t AS SELECT s, encode(s) AS b, gzip(s) AS z
+	         FROM (SELECT 'http://example.com/' || md5(i::VARCHAR) AS s FROM range(20000) r(i));
+	         CHECKPOINT fsst;
+	         SELECT DISTINCT compression FROM pragma_storage_info('fsst.t') WHERE segment_type <> 'VALIDITY';"
+	[ "$status" -eq 0 ]
+	[ "$output" = "FSST" ]
+	run sql "ATTACH '$db' AS fsst;
+	         SET enable_fsst_vectors = true;
+	         SELECT count(*) FILTER (gzip(s) = z), count(*) FILTER (gzip(b) = z), count(*) FILTER (gunzip(z) = b) FROM fsst.t;"
+	[ "$status" -eq 0 ]
+	[ "$output" = "20000,20000,20000" ]
+}

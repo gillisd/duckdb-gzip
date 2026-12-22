@@ -61,7 +61,12 @@ void Initialize(cxx::ScalarFunction::InitInput &input, const char *function_name
 //! vector's heap. NULL in, NULL out. VARCHAR rows are read as their raw UTF-8 bytes.
 template <class CODEC, void (CODEC::*PROCESS)(std::string_view, std::size_t, const Allocator &)>
 void Execute(cxx::ScalarFunction::ExecInput &input, const char *function_name) {
-	const auto data = input.GetArg(0).GetView();
+	const auto arg = input.GetArg(0);
+	if (arg.GetVectorType() == cxx::VectorType::OTHER) {
+		// a layout that views cannot read, such as FSST-compressed strings
+		arg.Flatten();
+	}
+	const auto data = arg.GetView();
 	auto result = input.GetResult();
 	auto validity = result.GetValidityMutable();
 	auto heap = result.GetHeap();

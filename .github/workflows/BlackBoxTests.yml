@@ -49,3 +49,39 @@ jobs:
 
       - name: Run bats
         run: bats --filter-tags '!slow' test/bats/
+
+  # The README's Building section, step by step, on machines with nothing else on them
+  readme:
+    name: README build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            container: ubuntu:24.04
+            install: apt-get update && apt-get install --yes build-essential cmake curl git pkg-config unzip zip
+          - os: macos-latest
+            install: brew install cmake pkg-config
+    steps:
+      - name: Install the build tools
+        run: ${{ matrix.install }}
+
+      - name: Hide the other tools the runner comes with
+        if: runner.os == 'macOS'
+        run: echo "PATH=$(brew --prefix cmake)/bin:$(brew --prefix pkg-config)/bin:/usr/bin:/bin:/usr/sbin:/sbin" >> "$GITHUB_ENV"
+
+      - name: Clone
+        run: |
+          git clone "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" duckdb-gzip
+          git -C duckdb-gzip fetch --quiet origin "$GITHUB_SHA"
+          git -C duckdb-gzip checkout --quiet FETCH_HEAD
+
+      - name: Make
+        working-directory: duckdb-gzip
+        run: make
+
+      - name: Run the shell it built
+        working-directory: duckdb-gzip
+        run: test "$(build/release/duckdb -csv -noheader -c "SELECT decode(gunzip(gzip('hi')))")" = hi

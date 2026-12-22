@@ -32,12 +32,13 @@ The original implementation plan, executed and kept as history, is `docs/superpo
   | extension-ci-tools submodule | branch `v2.0-cyanoptera`, which matches DuckDB v2.0.x |
   | zlib (vcpkg) | 1.4: `vcpkg.json` `builtin-baseline` = `98d7375b79be7551ac3db6fbe668a08da9b1cac5`, the vcpkg master commit that adds zlib 1.4. The latest vcpkg *release* (2026.10.16) still ships 1.3.2. CI reads it with `scripts/vcpkg-baseline.sh`. `description.yml` repeats it for the community build, and `release.bats` checks that the two match. The version itself is pinned by `vcpkg.json`'s `overrides` entry (`zlib` `1.4`). A local `make release`, the community build and `CommunityBuild.yml` use `vcpkg.json` as written, at `description.yml`'s `vcpkg_commit` in the community build. `MainDistributionPipeline.yml` builds with `USE_MERGED_VCPKG_MANIFEST=1`, and that merged manifest (`duckdb/scripts/merge_vcpkg_deps.py`) replaces `builtin-baseline` with vcpkg 2026.06.24 but keeps `overrides`. So bumping zlib means updating both the override and the baseline commit. |
   | bats-core | v1.14.0 |
-  | CMake / Ninja | v4.5.2 / v1.13.2 |
+  | CMake / Ninja | v4.5.2 / v1.13.2 on this machine. `BlackBoxTests.yml` builds with whatever CMake the runner has, as anyone who clones the repo does. |
   | C++ standard | 17, the same as `duckdb-avro` (`CMAKE_CXX_STANDARD 17`, `CMAKE_CXX_STANDARD_REQUIRED ON`). Use the reference extension's standard, not the newest one DuckDB accepts. |
   | GitHub Actions | `actions/checkout@v7.0.1`, `actions/cache@v6.1.0` |
 
 - **Commit often, push every commit.** Work in small units: each commit is one coherent, building step, never a day's work in one lump. Push after **every** commit (`git push origin HEAD`). CI is free for this public repo, so let it check every step and look at the run (`gh run list`, `gh run watch`, `gh run view --log-failed`) before building on top of it.
 - **Never rewrite git history.** Always commit forward: no `--amend`, no rebasing pushed commits, no force-push, no reset of published work. A mistake gets a new commit that fixes it.
+- **`git clone` and `make` are all it takes to build.** No submodule commands, exports or other setup steps for the user. Whatever a plain clone lacks, the Makefile gets. Before calling a change to the build done, run it from a fresh clone without this machine's environment, not from this checkout.
 - **CI must pass on Linux and macOS.** Work is not done while any job on the latest push is red. Look at failures with `gh run view <id> --log-failed`. Do not guess.
 
 ## Public repository
@@ -45,7 +46,7 @@ The original implementation plan, executed and kept as history, is `docs/superpo
 `origin` is `https://github.com/gillisd/duckdb-gzip`. It is **public**, its default branch is `master`, and everything pushed is world-readable and permanent.
 
 - Before every commit, run `git status --porcelain` and `git diff --cached --stat`. Stage paths by name, never `git add -A` / `git add .`.
-- Never commit: `references/`, `build/`, `.cache/`, `vcpkg_installed/`, `.claude/` (agent worktrees and settings live in the main checkout's `.claude/`), editor swap files (`.swp`, `*.swp`; one sits at the repo root), secrets or tokens, local machine paths in code, or anyone's email address. `.gitignore` must cover all of these.
+- Never commit: `references/`, `build/`, `.cache/`, `vcpkg/`, `vcpkg_installed/`, `.claude/` (agent worktrees and settings live in the main checkout's `.claude/`), editor swap files (`.swp`, `*.swp`; one sits at the repo root), secrets or tokens, local machine paths in code, or anyone's email address. `.gitignore` must cover all of these.
 - **License: MIT, the same as `duckdb-avro`** (its `LICENSE` is the MIT text, "Copyright 2018-2024 Stichting DuckDB Foundation"). Use the identical MIT text. The copyright line is `Copyright 2026 David Gillis`, not the DuckDB Foundation.
 - **Branching:** work goes on a feature branch (the first is `gzip-extension`), pushed after every commit, with an open PR to `master`. Don't push work-in-progress straight to `master`.
 
@@ -64,11 +65,16 @@ The CI mirrors `duckdb-avro/.github/workflows/MainDistributionPipeline.yml`: a `
 
 `description.yml` is the descriptor to submit as `extensions/gzip/description.yml` in `duckdb/community-extensions` (cloned at `references/community-extensions`), with `repo.ref` set to the released commit. That build defaults to a vcpkg without zlib 1.4, so the descriptor sets `vcpkg_commit` to `vcpkg.json`'s `builtin-baseline`. Bumping zlib means updating that commit too. Its `docs.hello_world` mirrors the README examples, and `release.bats` runs it in an empty directory.
 
-The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, builds `make release` and runs `bats --filter-tags '!slow' test/bats/` on `ubuntu-latest` and `macos-latest`. It installs the pinned CMake, Ninja and bats from GitHub release assets with plain shell, vcpkg at the pinned commit, and the official DuckDB CLI of the submodule's release tag for `loadable.bats`. `actions/checkout` fetches the submodule shallow and without tags, so a step before those runs `scripts/fetch-duckdb-release-tag.sh`. The script looks up the submodule commit's tag with `git ls-remote --tags` and fetches just that tag. The slow (4 GiB) tests run only locally.
+The reusable workflow does not run bats. A second workflow, `BlackBoxTests.yml`, has two jobs, each on Linux and macOS:
+
+- `bats` runs a plain `make` in a checkout without submodules. Then it installs the test tools (`scripts/ci/install-tools.sh`: bats, and the official DuckDB CLI of the submodule's release for `loadable.bats`) and runs `bats --filter-tags '!slow' test/bats/`. The slow tests run only locally.
+- `readme` follows the README's Building section in a bare `ubuntu:24.04` container, and on a macOS runner whose `PATH` holds only what the README installs. It uses no compiler cache.
+
+Never prepare anything for `make` in these jobs. CI once set up the submodules, the release tag and vcpkg first, and stayed green while `make` failed in every plain clone.
 
 A third workflow, `CommunityBuild.yml`, runs on every push. It builds through `_extension_distribution.yml`, the reusable workflow `duckdb/community-extensions` calls, rather than `build.yml`. Its inputs come from `description.yml` (name, `opt_in_platforms`, `vcpkg_commit`) and from the submodule (release tag and commit), as the community build passes them. So the submission's build path has already run green here.
 
-The submodule commit is the single source of the DuckDB version: the Makefile, `install-tools.sh` and `loadable.bats` all read it as `git -C duckdb describe --tags --exact-match`. Don't pin `v2.0.1` anywhere else.
+The submodule commit is the single source of the DuckDB version. `scripts/duckdb-release-tag.sh` prints its release tag, and first fetches it into a shallow submodule clone, which has no tags. The Makefile, `install-tools.sh` and `CommunityBuild.yml` use it. Don't pin `v2.0.1` anywhere else.
 
 ## Key facts from the references
 
@@ -97,7 +103,7 @@ Installed as of 2026-12-20:
 | Official DuckDB v2.0.1 CLI (for `loadable.bats`) | `/opt/duckdb-v2.0.1/duckdb`, symlinked as `/usr/local/bin/duckdb` |
 | Emscripten 7.0.5 (`em++`, for `wasm32.bats`) | `/opt/emsdk`, with `upstream/emscripten` on `PATH`; `node` is the system one |
 
-`/etc/profile.d/duckdb-ext-toolchain.sh`, sourced from `~/.zshenv`, exports `VCPKG_ROOT`, `VCPKG_TOOLCHAIN_PATH`, `VCPKG_FORCE_SYSTEM_BINARIES=1` (vcpkg requires it on aarch64) and `GEN=ninja`. The black-box tests drive the shell this build produces (`build/release/duckdb`). The `duckdb` on `PATH` is the official release binary, used only to prove that the loadable artifact loads into it.
+`/etc/profile.d/duckdb-ext-toolchain.sh`, sourced from `~/.zshenv`, exports `VCPKG_ROOT`, `VCPKG_TOOLCHAIN_PATH`, `VCPKG_FORCE_SYSTEM_BINARIES=1` (vcpkg uses the CMake and Ninja above instead of downloading its own) and `GEN=ninja`. The black-box tests drive the shell this build produces (`build/release/duckdb`). The `duckdb` on `PATH` is the official release binary, used only to prove that the loadable artifact loads into it.
 
 **clangd (LSP).** The clangd-lsp plugin is enabled. The compiler is GCC; `clang` itself is deliberately not on `PATH`, and LLVM supplies only clangd, clang-format and clang-tidy. DuckDB's CMake copies `compile_commands.json` to `<repo>/.cache/clangd/` after every build, and `.clangd` (as in `duckdb/.clangd`) sets `CompilationDatabase: .cache/clangd`. Build once before you trust LSP diagnostics. Use the LSP to navigate the C++ API (`duckdb_cpp.hpp` is 7k+ lines).
 
@@ -129,16 +135,22 @@ Installed as of 2026-12-20:
 
 ## Commands
 
-Run everything from the repo root. The environment comes from `/etc/profile.d/duckdb-ext-toolchain.sh` (`GEN=ninja`, `VCPKG_TOOLCHAIN_PATH`).
+Run everything from the repo root.
 
 ```bash
-git submodule update --init --recursive
-make release        # → build/release/duckdb (gzip statically linked), build/release/test/unittest,
+make                # → build/release/duckdb (gzip statically linked), build/release/test/unittest,
                     #   build/release/extension/gzip/gzip.duckdb_extension, .cache/clangd/compile_commands.json
 make debug          # same under build/debug
 ```
 
-The first build compiles all of DuckDB. Later builds are incremental. The Makefile sets `OVERRIDE_GIT_DESCRIBE` to the duckdb submodule's exact release tag (v2.0.1). Without it DuckDB stamps a dev version and the commit hash, and official release binaries refuse to `LOAD` the extension. If `DUCKDB_VERSION` (set by the distribution CI) or `OVERRIDE_GIT_DESCRIBE` is already set, the Makefile uses that. Otherwise, when the tag is missing (a shallow submodule clone), the build goals (`all`, `release`, `debug`, `reldebug`, `relassert`) stop with an error rather than build a dev-stamped extension. Other goals, such as `clean` and `format`, still run. Fix it with `scripts/fetch-duckdb-release-tag.sh`.
+The first build compiles all of DuckDB. Later builds are incremental. The Makefile provides what a plain clone lacks:
+
+- **The submodules**, as shallow clones. `extension-ci-tools/makefiles/duckdb_extension.Makefile` is included and has a rule, so make remakes it when it is missing, then starts over.
+- **vcpkg**, in `vcpkg/` at `vcpkg.json`'s `builtin-baseline`, unless `VCPKG_TOOLCHAIN_PATH` names one. `scripts/setup-vcpkg.sh` first lists every tool that is not installed.
+- **The version stamp**, `OVERRIDE_GIT_DESCRIBE`, set to the submodule's release tag. Without it DuckDB stamps a dev version and the commit hash, and official release binaries refuse to `LOAD` the extension. If `DUCKDB_VERSION` (set by the distribution CI) or `OVERRIDE_GIT_DESCRIBE` is already set, the Makefile uses that.
+- **The number of compile jobs**, `CMAKE_BUILD_PARALLEL_LEVEL`. CMake's default generator compiles one file at a time, and one compiler per core ran a 12 GB machine out of memory, so `scripts/build-jobs.sh` allows one per core and per 2 GiB. With `GEN=ninja`, Ninja decides.
+
+macOS ships GNU Make 3.81, so the Makefile can't use anything newer.
 
 **Tests:**
 
@@ -146,7 +158,8 @@ The first build compiles all of DuckDB. Later builds are incremental. The Makefi
 bats --filter-tags '!slow' test/bats/            # black-box suite (what CI runs)
 bats --filter-tags slow test/bats/               # 4 GiB limit and memory-bound tests (both directions over the limit,
                                                  # max-size gzip, ulimit -v bounds), local only (~9 GiB RAM, disk-backed input)
-                                                 # and the wasm32 limit test (needs em++ and node)
+                                                 # the wasm32 limit test (needs em++ and node), and make in a plain
+                                                 # clone (downloads the submodules)
 bats test/bats/gunzip.bats                       # one file
 bats -f 'concatenated' test/bats/                # tests whose name matches
 ./build/release/test/unittest --test-dir . "test/sql/*"   # sqllogictests
@@ -169,6 +182,7 @@ The primary tests live in `test/bats/`. `helpers.bash` provides `sql "<query>"`,
 - Interop: `gzip.bats` pipes `hex(gzip(…))` through `xxd -r -p | gzip -dc` (the `system_gunzip` helper fails when the query fails). `gunzip.bats` reads files made by the system `gzip` with `read_blob`.
 - Error tests assert the exit status, and the error class and message, e.g. `Invalid Input Error: gunzip: truncated gzip data` or `Out of Range Error: gzip: compressed size exceeds …`.
 - The slow memory tests call `require_memory_limits` (skips off Linux, where `ulimit -v` is unenforced) and `sql_with_memory_limit KiB "<query>"`. Their limits were calibrated on this aarch64 machine.
+- `build.bats` tests the build scripts in a clone of the current commit, so commit a change to them before running it.
 - `loadable.bats` loads `build/release/extension/gzip/gzip.duckdb_extension` into the official release binary (`$DUCKDB_RELEASE`, default `duckdb` on `PATH`) and checks that binary is the submodule's tag. CI installs that binary in `scripts/ci/install-tools.sh`.
 - Never let a pipeline hide a failed query: an empty result can satisfy "empty output" checks.
 

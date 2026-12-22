@@ -34,7 +34,7 @@ jobs:
             vcpkg.json
             scripts
 
-      # vcpkg.json is the one place the vcpkg commit (and with it zlib 1.4) is pinned
+      # the reusable workflow defaults to a vcpkg without zlib 1.4
       - name: Read the vcpkg commit
         id: vcpkg
         run: |

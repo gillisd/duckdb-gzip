@@ -40,9 +40,9 @@ if(NOT BUILD_MAIN_DUCKDB_LIBRARY
   add_subdirectory(${CMAKE_SOURCE_DIR}/tools/cpp ${CMAKE_BINARY_DIR}/tools/cpp)
 endif()
 
-# The extension is written against DuckDB's stable C++ API (duckdb_cpp.hpp). It
-# uses parts of that API that are still unstable, which pins the build to the
-# exact DuckDB version it is built against.
+# The extension is written against DuckDB's C++ API (duckdb_cpp.hpp). The C
+# API beneath it is not stable yet, which pins the build to the exact DuckDB
+# version it is built against.
 build_static_extension_capi_unstable(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension_capi_unstable(${TARGET_NAME} ${EXTENSION_SOURCES})
 

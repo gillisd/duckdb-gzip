@@ -2,7 +2,7 @@
 # Sets up vcpkg in vcpkg/, at the commit vcpkg.json pins. Run it from the repository root.
 set -euo pipefail
 
-# Without this check vcpkg reports them one at a time, and pkg-config only once it has built zlib
+# Without this check they are reported one at a time, and pkg-config only once vcpkg has built zlib
 missing=()
 for tool in cmake curl pkg-config tar unzip zip; do
 	command -v "${tool}" > /dev/null || missing+=("${tool}")

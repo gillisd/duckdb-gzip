@@ -1,5 +1,5 @@
 #
-# Builds the DuckDB shell with the extension linked in and runs the bats black-box suite against it
+# Builds with a plain make, as a clone does: one job runs the bats suite, the other follows the README
 #
 name: Black-box Tests
 on:
@@ -50,7 +50,7 @@ jobs:
       - name: Run bats
         run: bats --filter-tags '!slow' test/bats/
 
-  # The README's Building section, step by step, on machines with nothing else on them
+  # The README's Building section, step by step, in a bare Ubuntu container and on macOS with other tools off the PATH
   readme:
     name: README build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

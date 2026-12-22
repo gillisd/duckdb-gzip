@@ -52,3 +52,31 @@ build_jobs() {
 	[ "$output" -ge 1 ]
 	[ "$output" -le "$(getconf _NPROCESSORS_ONLN)" ]
 }
+
+# Stands in for the extension-ci-tools submodule, at a commit other than the pinned one, with a Makefile that only
+# prints the number of compile jobs
+stub_submodule() {
+	git submodule --quiet init
+	git init --quiet extension-ci-tools
+	mkdir extension-ci-tools/makefiles
+	printf 'all:\n\t@echo jobs=$$CMAKE_BUILD_PARALLEL_LEVEL\n' > extension-ci-tools/makefiles/duckdb_extension.Makefile
+	git -C extension-ci-tools add makefiles
+	git -C extension-ci-tools -c user.name=test -c user.email=test@example.com commit --quiet -m stub
+}
+
+@test "make stops when it cannot tell how many compile jobs to run" {
+	stub_submodule
+	mkdir bin
+	printf '#!/bin/sh\nexit 1\n' | tee bin/getconf > bin/sysctl
+	chmod +x bin/getconf bin/sysctl
+	PATH="$PWD/bin:$PATH" DUCKDB_VERSION=v0.0.0 GEN='' run make
+	[ "$status" -ne 0 ]
+	[[ "$output" == *"set CMAKE_BUILD_PARALLEL_LEVEL"* ]]
+}
+
+@test "make says when a submodule is not at the pinned commit" {
+	stub_submodule
+	DUCKDB_VERSION=v0.0.0 GEN='' run make
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"git submodule update --depth 1"* ]]
+}

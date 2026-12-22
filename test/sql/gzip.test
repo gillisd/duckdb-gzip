@@ -94,21 +94,23 @@ SELECT gunzip(gzip('first') || unhex(left(x, length(x) - 16) || 'DEADBEEF' || ri
 ----
 <REGEX>:.*Invalid Input Error: gunzip: invalid gzip data \(incorrect data check\).*
 
-# byte-identical on every platform: mtime 0 and OS 255 (unknown) in the header, whatever the build host
+# byte-identical on every platform: mtime 0 and OS 255 (unknown) in the header, whatever the platform it was built for
 query I
 SELECT hex(gzip('hello world'))
 ----
 1F8B08000000000000FFCB48CDC9C95728CF2FCA49010085114A0D0B000000
 
-# the larger side of a hash join is its probe side, whose columns come out as dictionary vectors
-query I
-SELECT count(*)
-FROM (SELECT i, gzip(i::VARCHAR) AS g FROM range(30000) t(i)) c JOIN range(1000) k(j) ON c.i = j * 30
-WHERE decode(gunzip(g)) = c.i::VARCHAR
+# the larger side of a hash join is its probe side, whose columns come out as dictionary vectors. The comparison is in
+# the SELECT list because a WHERE would be pushed below the join, where they are still flat.
+query III
+SELECT count(*) FILTER (vector_type(g) = 'DICTIONARY_VECTOR') > 0,
+       count(*) FILTER (gzip(v) = g AND decode(gunzip(g)) = v), count(*) FILTER (gunzip(g) IS NULL)
+FROM (SELECT i, i::VARCHAR AS v, CASE WHEN i % 60 <> 0 THEN gzip(i::VARCHAR) END AS g FROM range(30000) t(i)) c
+JOIN range(1000) k(j) ON c.i = j * 30
 ----
-1000
+true	500	500
 
-# every overload is documented, as DuckDB's built-in functions are
+# every overload is documented, with a description, an example and a category
 query I
 SELECT count(*) FROM duckdb_functions()
 WHERE function_name IN ('gzip', 'gunzip') AND description IS NOT NULL AND len(examples) > 0 AND len(categories) > 0
@@ -121,10 +123,10 @@ SELECT bool_and(substr(hex(gzip(i::VARCHAR)), 19, 2) = 'FF') FROM range(5000) t(
 ----
 true
 
-# the stream gunzip reuses across a vector's rows is reset after a failed, an empty and a large value
+# the stream a thread reuses is reset after a value cut off mid-stream, an empty one and a large one
 query II
 SELECT i, octet_length(TRY(gunzip(b)))
-FROM (VALUES (1, gzip('hello')), (2, 'junk'::BLOB), (3, gzip('')), (4, gzip(repeat('z', 200000))), (5, gzip('after'))) t(i, b)
+FROM (VALUES (1, gzip('hello')), (2, unhex(left(hex(gzip('second')), 30))), (3, gzip('')), (4, gzip(repeat('z', 200000))), (5, gzip('after'))) t(i, b)
 ORDER BY i
 ----
 1	5
@@ -148,6 +150,6 @@ statement ok
 CREATE TABLE parallel AS SELECT i::VARCHAR || repeat('x', i % 100) AS v FROM range(1000000) t(i)
 
 query II
-SELECT bool_and(decode(gunzip(gzip(v))) = v), count(*) FROM parallel
+SELECT bool_and(decode(gunzip(gzip(v))) IS NOT DISTINCT FROM v), count(*) FROM parallel
 ----
 true	1000000

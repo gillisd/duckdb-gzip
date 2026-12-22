@@ -114,10 +114,10 @@ setup() { load helpers; }
 	[[ "$output" == *"Invalid Input Error: gunzip: invalid gzip data (not a gzip stream)"* ]]
 }
 
-# bats test_tags=slow
 @test "gunzip rejects output larger than the BLOB limit" {
-	head -c 4294967296 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/bomb.gz"
-	run sql "SELECT octet_length(gunzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/bomb.gz');"
+	# 64 concatenated members of 67.2 MB each
+	run sql "SELECT octet_length(gunzip(repeat(gzip(repeat(p, 210000)), 64)))
+	         FROM (SELECT string_agg(md5(i::VARCHAR), '') AS p FROM range(10) t(i));"
 	[ "$status" -ne 0 ]
 	[[ "$output" == *"Out of Range Error: gunzip: decompressed size exceeds the 4294967295-byte limit"* ]]
 }
@@ -125,7 +125,7 @@ setup() { load helpers; }
 @test "gunzip rejects a corrupt member after a valid one" {
 	run sql "SELECT gunzip(gzip('ok') || unhex(left(hex(gzip('second')), 30)));"
 	[ "$status" -ne 0 ]
-	[[ "$output" == *"Invalid Input Error: gunzip: truncated gzip data"* ]]
+	[[ "$output" == *"Invalid Input Error: gunzip: truncated gzip data"* ]] || false
 	run sql "WITH h AS (SELECT hex(gzip('second')) AS x)
 	         SELECT gunzip(gzip('ok') || unhex(left(x, length(x) - 16) || 'DEADBEEF' || right(x, 8))) FROM h;"
 	[ "$status" -ne 0 ]
@@ -133,11 +133,19 @@ setup() { load helpers; }
 }
 
 @test "gunzip round-trips many vectors with NULLs and constants" {
-	run sql "SELECT count(*) FILTER (v IS NULL), bool_and(v IS NULL OR decode(gunzip(gzip(v))) = v),
+	run sql "SELECT count(*) FILTER (v IS NULL), bool_and(decode(gunzip(gzip(v))) IS NOT DISTINCT FROM v),
 	                bool_and(decode(gunzip(gzip('constant'))) = 'constant')
 	         FROM (SELECT CASE WHEN i % 7 = 0 THEN NULL ELSE repeat(i::VARCHAR, i % 50) END AS v FROM range(10000) t(i));"
 	[ "$status" -eq 0 ]
 	[ "$output" = "1429,true,true" ]
+}
+
+@test "gunzip returns output of 64 KiB, and one byte either side, intact" {
+	run sql "SELECT count(*) FILTER (gunzip(gzip(b)) = b), count(*) FILTER (gunzip(gzip(b) || gzip(b)) = b || b)
+	         FROM (SELECT encode(left(string_agg(md5(i::VARCHAR), '' ORDER BY i), n)) AS b
+	               FROM range(4000) t(i), (VALUES (32768), (65535), (65536), (65537)) s(n) GROUP BY n);"
+	[ "$status" -eq 0 ]
+	[ "$output" = "4,4" ]
 }
 
 # bats test_tags=slow

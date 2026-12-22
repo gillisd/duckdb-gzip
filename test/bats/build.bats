@@ -12,10 +12,16 @@ setup() {
 	run make --dry-run
 	[ "$status" -eq 0 ]
 	[ -f duckdb/CMakeLists.txt ]
-	[[ "$output" == *"vcpkg/bootstrap-vcpkg.sh"* ]]
+	[[ "$output" == *"scripts/setup-vcpkg.sh"* ]]
 	[[ "$output" == *"-DCMAKE_TOOLCHAIN_FILE='$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake'"* ]]
 	release="$(git -C "$REPO_ROOT/duckdb" describe --tags --exact-match)"
 	[[ "$output" == *"-DOVERRIDE_GIT_DESCRIBE=\"$release\""* ]]
+}
+
+@test "setup-vcpkg.sh names every missing tool before it downloads anything" {
+	PATH=/nonexistent run "$BASH" scripts/setup-vcpkg.sh
+	[ "$status" -eq 1 ]
+	[ "$output" = "Install these first: cmake curl pkg-config tar unzip zip" ]
 }
 
 @test "duckdb-release-tag.sh does not take this repository for a missing submodule" {

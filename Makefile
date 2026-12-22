@@ -28,7 +28,4 @@ extension-ci-tools/makefiles/duckdb_extension.Makefile:
 	git submodule update --init --depth 1
 
 vcpkg/vcpkg: vcpkg.json
-	git init --quiet vcpkg
-	git -C vcpkg fetch --depth 1 https://github.com/microsoft/vcpkg $$(scripts/vcpkg-baseline.sh)
-	git -C vcpkg checkout --quiet FETCH_HEAD
-	vcpkg/bootstrap-vcpkg.sh -disableMetrics
+	scripts/setup-vcpkg.sh

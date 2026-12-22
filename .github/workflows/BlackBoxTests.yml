@@ -24,39 +24,28 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
     steps:
+      # A plain checkout, without submodules: the build has to work from what git clone gives anyone
       - uses: actions/checkout@v7.0.1
-        with:
-          submodules: recursive
-
-      # The submodule checkout is shallow and has no tags; the build stamps itself with the release tag, and
-      # loadable.bats loads the extension into that release
-      - name: Fetch the duckdb submodule's release tag
-        run: scripts/fetch-duckdb-release-tag.sh
-
-      - name: Install toolchain
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/ci/install-tools.sh ${{ runner.os == 'macOS' && 'macos' || 'linux' }}
 
       - name: Install ccache
         run: ${{ runner.os == 'macOS' && 'brew install ccache' || 'sudo apt-get update && sudo apt-get install --yes ccache' }}
 
-      - name: Cache ccache and vcpkg binaries
+      - name: Cache ccache
         uses: actions/cache@v6.1.0
         with:
-          path: |
-            .ccache
-            .vcpkg-cache
+          path: .ccache
           key: bats-${{ runner.os }}-${{ hashFiles('vcpkg.json', '.gitmodules') }}-${{ github.sha }}
           restore-keys: |
             bats-${{ runner.os }}-${{ hashFiles('vcpkg.json', '.gitmodules') }}-
 
       - name: Build
-        run: |
-          mkdir -p "${VCPKG_DEFAULT_BINARY_CACHE}"
-          make release
+        run: make
+
+      - name: Install the test tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/install-tools.sh ${{ runner.os == 'macOS' && 'macos' || 'linux' }}
 
       - name: Run bats
         run: bats --filter-tags '!slow' test/bats/

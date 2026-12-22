@@ -3,6 +3,7 @@
 # Build outputs and caches
 /build/
 /.cache/
+/vcpkg/
 /vcpkg_installed/
 # Agent and editor state
 /.claude/

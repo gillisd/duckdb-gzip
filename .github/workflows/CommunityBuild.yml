@@ -38,7 +38,7 @@ jobs:
             echo "name=$(yq '.extension.name' description.yml)"
             echo "opt_in_platforms=$(yq '.extension.opt_in_platforms // ""' description.yml)"
             echo "vcpkg_commit=$(yq '.extension.vcpkg_commit' description.yml)"
-            echo "duckdb_version=$(scripts/fetch-duckdb-release-tag.sh)"
+            echo "duckdb_version=$(scripts/duckdb-release-tag.sh)"
             echo "duckdb_commit=$(git -C duckdb rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"

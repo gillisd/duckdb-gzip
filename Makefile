@@ -17,8 +17,10 @@ EXTENSION_CONFIG_STEP := vcpkg/vcpkg
 EXTENSION_CONFIG_STEP_WASM := vcpkg/vcpkg
 endif
 
-# Compile on every core, whichever generator GEN selects
-export CMAKE_BUILD_PARALLEL_LEVEL ?= $(shell getconf _NPROCESSORS_ONLN)
+# CMake's default generator compiles one file at a time unless told otherwise. Ninja (GEN=ninja) decides for itself.
+ifneq ($(GEN),ninja)
+export CMAKE_BUILD_PARALLEL_LEVEL ?= $(shell scripts/build-jobs.sh)
+endif
 
 # Include the Makefile from extension-ci-tools. A plain clone has no submodules: make then checks them out with the rule
 # below and starts over. It is -include because macOS's make 3.81 first reports a plain include's missing file.

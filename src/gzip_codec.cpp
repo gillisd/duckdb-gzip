@@ -70,62 +70,6 @@ struct OutputWindow {
 	std::size_t size;
 };
 
-//! Inflates every gzip member of `input` in turn on `stream` and returns how many bytes they produce. Before each
-//! zlib call, `next_output(produced)` returns where the next output goes and how much room is there.
-template <class NEXT_OUTPUT>
-std::size_t InflateMembers(z_stream &stream, std::string_view input, std::size_t max_output_size,
-                           NEXT_OUTPUT &&next_output) {
-	if (!StartsWithGzipMagic(input)) {
-		throw GzipError("invalid gzip data (not a gzip stream)");
-	}
-	inflateReset(&stream);
-	stream.next_in = reinterpret_cast<const Bytef *>(input.data());
-
-	std::size_t consumed = 0;
-	std::size_t produced = 0;
-	while (true) {
-		const auto [output, room] = next_output(produced);
-		const auto in_window = Window(input.size() - consumed);
-		const auto out_window = Window(room);
-		stream.avail_in = in_window;
-		stream.next_out = reinterpret_cast<Bytef *>(output);
-		stream.avail_out = out_window;
-
-		auto status = inflate(&stream, Z_NO_FLUSH);
-		consumed += in_window - stream.avail_in;
-		const std::size_t written = out_window - stream.avail_out;
-		// compared with the room left, so `produced` never passes the limit and cannot wrap where size_t is 32-bit
-		if (written > max_output_size - produced || (status == Z_BUF_ERROR && out_window == 0)) {
-			ThrowSizeLimitExceeded("decompressed", max_output_size);
-		}
-		produced += written;
-
-		switch (status) {
-		case Z_OK:
-			break;
-		case Z_STREAM_END: {
-			const auto rest = input.substr(consumed);
-			// gzip -d ignores zero padding after the last member, such as a tape block's
-			if (std::all_of(rest.begin(), rest.end(), [](char byte) { return byte == '\0'; })) {
-				return produced;
-			}
-			if (!StartsWithGzipMagic(rest)) {
-				throw GzipError("trailing data after gzip stream");
-			}
-			inflateReset(&stream);
-			break;
-		}
-		case Z_BUF_ERROR:
-			// no progress was possible, so the input ran out before the member did
-			throw GzipError("truncated gzip data");
-		case Z_MEM_ERROR:
-			throw std::bad_alloc();
-		default:
-			throw GzipError("invalid gzip data (" + ZlibMessage(stream, status) + ")");
-		}
-	}
-}
-
 } // namespace
 
 //! Owns the deflate stream a Compressor reuses for every value
@@ -137,7 +81,7 @@ public:
 		if (status != Z_OK) {
 			ThrowZlibError(stream, status);
 		}
-		// zlib writes the build host's OS into the header by default; "unknown" keeps output identical everywhere
+		// zlib writes the OS it was built for into the header by default; "unknown" keeps output identical everywhere
 		header.os = UNKNOWN_OS;
 	}
 	~Deflater() {
@@ -182,6 +126,62 @@ public:
 	Inflater &operator=(const Inflater &) = delete;
 
 public:
+	//! Inflates every gzip member of `input` in turn and returns how many bytes they produce. Before each
+	//! zlib call, `next_output(produced)` returns where the next output goes and how much room is there.
+	template <class NEXT_OUTPUT>
+	std::size_t InflateMembers(std::string_view input, std::size_t max_output_size, NEXT_OUTPUT &&next_output) {
+		if (!StartsWithGzipMagic(input)) {
+			throw GzipError("invalid gzip data (not a gzip stream)");
+		}
+		inflateReset(&stream);
+		stream.next_in = reinterpret_cast<const Bytef *>(input.data());
+
+		std::size_t consumed = 0;
+		std::size_t produced = 0;
+		while (true) {
+			const auto [output, room] = next_output(produced);
+			const auto in_window = Window(input.size() - consumed);
+			const auto out_window = Window(room);
+			stream.avail_in = in_window;
+			stream.next_out = reinterpret_cast<Bytef *>(output);
+			stream.avail_out = out_window;
+
+			auto status = inflate(&stream, Z_NO_FLUSH);
+			consumed += in_window - stream.avail_in;
+			const std::size_t written = out_window - stream.avail_out;
+			// compared with the room left, so `produced` never passes the limit and cannot wrap where size_t is 32-bit
+			if (written > max_output_size - produced) {
+				ThrowSizeLimitExceeded("decompressed", max_output_size);
+			}
+			produced += written;
+
+			switch (status) {
+			case Z_OK:
+				break;
+			case Z_STREAM_END: {
+				const auto rest = input.substr(consumed);
+				// gzip -d ignores zero padding after the last member, such as a tape block's
+				if (std::all_of(rest.begin(), rest.end(), [](char byte) { return byte == '\0'; })) {
+					return produced;
+				}
+				if (!StartsWithGzipMagic(rest)) {
+					throw GzipError("trailing data after gzip stream");
+				}
+				inflateReset(&stream);
+				break;
+			}
+			case Z_BUF_ERROR:
+				// no progress was possible, so the input ran out before the member did
+				throw GzipError("truncated gzip data");
+			case Z_DATA_ERROR:
+				throw GzipError("invalid gzip data (" + ZlibMessage(stream, status) + ")");
+			default:
+				ThrowZlibError(stream, status);
+			}
+		}
+	}
+
+private:
 	z_stream stream {};
 };
 
@@ -245,10 +245,9 @@ Decompressor::Decompressor() : inflater(std::make_unique<Inflater>()), scratch(n
 Decompressor::~Decompressor() = default;
 
 void Decompressor::Decompress(std::string_view input, std::size_t max_output_size, const Allocator &allocate) {
-	// the first pass validates everything and counts the output; it keeps the first SCRATCH_SIZE bytes, and only
-	// output longer than that is inflated a second time, straight into the allocation
-	auto &stream = inflater->stream;
-	const auto size = InflateMembers(stream, input, max_output_size, [&](std::size_t produced) {
+	// the first pass validates everything and counts the output. Output that fits is still in the scratch buffer
+	// afterwards; longer output has overwritten it, so it is inflated a second time, straight into the allocation
+	const auto size = inflater->InflateMembers(input, max_output_size, [&](std::size_t produced) {
 		return produced < SCRATCH_SIZE ? OutputWindow {scratch.get() + produced, SCRATCH_SIZE - produced}
 		                               : OutputWindow {scratch.get(), SCRATCH_SIZE};
 	});
@@ -258,8 +257,8 @@ void Decompressor::Decompress(std::string_view input, std::size_t max_output_siz
 		std::copy_n(scratch.get(), size, output);
 		return;
 	}
-	const auto second_pass = InflateMembers(
-	    stream, input, size, [&](std::size_t produced) { return OutputWindow {output + produced, size - produced}; });
+	const auto second_pass = inflater->InflateMembers(
+	    input, size, [&](std::size_t produced) { return OutputWindow {output + produced, size - produced}; });
 	if (second_pass != size) {
 		throw std::logic_error("the second inflate pass disagrees with the first");
 	}

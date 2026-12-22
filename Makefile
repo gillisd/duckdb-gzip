@@ -20,10 +20,10 @@ endif
 # Compile on every core, whichever generator GEN selects
 export CMAKE_BUILD_PARALLEL_LEVEL ?= $(shell getconf _NPROCESSORS_ONLN)
 
-# Include the Makefile from extension-ci-tools
-include extension-ci-tools/makefiles/duckdb_extension.Makefile
+# Include the Makefile from extension-ci-tools. A plain clone has no submodules: make then checks them out with the rule
+# below and starts over. It is -include because macOS's make 3.81 first reports a plain include's missing file.
+-include extension-ci-tools/makefiles/duckdb_extension.Makefile
 
-# A plain clone has no submodules: make remakes the missing include above with this rule, then starts over
 extension-ci-tools/makefiles/duckdb_extension.Makefile:
 	git submodule update --init --depth 1
 

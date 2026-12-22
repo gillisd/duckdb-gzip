@@ -9,6 +9,10 @@ setup() { load helpers; }
 	em++ -O2 -std=c++17 -fexceptions -sUSE_ZLIB=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB -sNODERAWFS=1 \
 	     -I"$REPO_ROOT/src/include" "$REPO_ROOT/src/gzip_codec.cpp" "$REPO_ROOT/test/wasm32/decompress.cpp" \
 	     -o "$BATS_TEST_TMPDIR/decompress.js"
+	# input under the limit is accepted
+	printf hello | gzip > "$BATS_TEST_TMPDIR/small.gz"
+	run node "$BATS_TEST_TMPDIR/decompress.js" "$BATS_TEST_TMPDIR/small.gz"
+	[ "$output" = "5 bytes" ]
 	head -c 4294967306 /dev/zero | gzip -1 > "$BATS_TEST_TMPDIR/over.gz"
 	run node "$BATS_TEST_TMPDIR/decompress.js" "$BATS_TEST_TMPDIR/over.gz"
 	[ "$status" -eq 0 ]

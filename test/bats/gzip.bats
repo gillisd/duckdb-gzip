@@ -64,7 +64,7 @@ system_gunzip() {
 }
 
 @test "gzip output is the same bytes on every platform" {
-	# header: magic, deflate, no flags, mtime 0, no extra flags, OS 255 (unknown) rather than the build host's
+	# header: magic, deflate, no flags, mtime 0, no extra flags, OS 255 (unknown) rather than the platform's
 	run sql "SELECT hex(gzip('hello world'));"
 	[ "$status" -eq 0 ]
 	[ "$output" = "1F8B08000000000000FFCB48CDC9C95728CF2FCA49010085114A0D0B000000" ]
@@ -72,6 +72,7 @@ system_gunzip() {
 
 # bats test_tags=slow
 @test "gzip compresses a value of the maximum BLOB size" {
+	set -o pipefail
 	truncate -s 4294967295 "$BATS_TEST_TMPDIR/max.bin"
 	system_gunzip "SELECT hex(gzip(content)) FROM read_blob('$BATS_TEST_TMPDIR/max.bin');" | wc -c > "$BATS_TEST_TMPDIR/size"
 	[ "$(tr -d ' ' < "$BATS_TEST_TMPDIR/size")" = "4294967295" ]

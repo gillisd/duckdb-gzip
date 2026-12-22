@@ -1,13 +1,13 @@
 setup() { load helpers; }
 
 @test "gunzip round-trips every VARCHAR row" {
-	run sql "SELECT bool_and(decode(gunzip(gzip(txt))) = txt) FROM fixture WHERE txt IS NOT NULL;"
+	run sql "SELECT bool_and(decode(gunzip(gzip(txt))) IS NOT DISTINCT FROM txt) FROM fixture WHERE txt IS NOT NULL;"
 	[ "$status" -eq 0 ]
 	[ "$output" = "true" ]
 }
 
 @test "gunzip round-trips every BLOB row" {
-	run sql "SELECT bool_and(gunzip(gzip(bin)) = bin) FROM fixture WHERE bin IS NOT NULL;"
+	run sql "SELECT bool_and(gunzip(gzip(bin)) IS NOT DISTINCT FROM bin) FROM fixture WHERE bin IS NOT NULL;"
 	[ "$status" -eq 0 ]
 	[ "$output" = "true" ]
 }
